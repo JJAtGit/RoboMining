@@ -1,0 +1,31 @@
+# RoboMining fleet (RoboMining.pdf Phase 2). Each robot's `name` is also its
+# ROS 2 namespace and Gazebo model name, e.g. /go2_scout/cmd_vel.
+# spawn.node refers to a named waypoint in the generated site_map.yaml.
+# Optional per-robot overrides: capabilities, max_linear_speed, max_angular_speed,
+# cruise_altitude (drones, metres above the surface).
+
+robots:
+  - name: m350_survey
+    type: m350              # DJI Matrice 350 RTK + LiDAR - aerial survey
+    spawn: {node: staging_area, offset: [-10.0, 6.0], yaw_deg: 90}
+
+  - name: a2_patrol
+    type: a2                # Unitree A2 - industrial inspection / ROM pad patrol
+    spawn: {node: staging_area, offset: [-5.0, -4.0], yaw_deg: 0}
+
+  - name: go2_scout
+    type: go2               # Unitree Go2 - fast light scout
+    spawn: {node: staging_area, offset: [0.0, -4.0], yaw_deg: 0}
+
+  - name: ugv_hauler_01
+    type: ugv               # custom skid-steer haul vehicle with payload bed
+    spawn: {node: staging_area, offset: [6.0, 4.0], yaw_deg: 180}
+
+  - name: g1_01
+    type: g1                # Unitree G1 EDU - manipulation / ore sampling
+    spawn: {node: pit_floor_center, offset: [4.0, 4.0], yaw_deg: 0}
+
+  # Optional heavy-lift drone (DJI FlyCart 30). Uncomment to add it.
+  # - name: flycart_01
+  #   type: flycart30
+  #   spawn: {node: staging_area, offset: [10.0, -6.0]}

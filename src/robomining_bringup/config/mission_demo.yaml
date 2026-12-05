@@ -1,0 +1,54 @@
+# Demo coordination scenario (RoboMining.pdf Phase 3, Steps 2-3):
+#   the drone surveys the pit, the A2 patrols the ROM pad, the Go2 inspects the
+#   crusher/conveyor/leach pad, the G1 collects ore samples on the pit floor and
+#   drops them at the handoff zone, and the UGV hauls each sample to the ROM pad.
+#
+# Fields: id, type (survey|patrol|inspect|sample|haul|goto), params,
+#         depends_on (task ids that must SUCCEED first), priority (higher first),
+#         capability (override), params.robot (pin to a robot).
+
+tasks:
+  - id: survey_pit
+    type: survey
+    priority: 10
+    params: {spacing: 25.0, altitude: 35.0, margin: 10.0}
+
+  - id: patrol_rom_pad
+    type: patrol
+    priority: 5
+    params: {nodes: [rom_sw, rom_se, rom_ne, rom_nw], loops: 2}
+
+  - id: inspect_plant
+    type: inspect
+    priority: 5
+    params:
+      nodes: [crusher_feed, conveyor_inspect_1, conveyor_inspect_2, conveyor_inspect_3, leach_sw, leach_se]
+      duration: 3.0
+
+  - id: sample_1
+    type: sample
+    priority: 8
+    params: {site: sample_site_1, handoff: handoff_point, duration: 6.0}
+
+  - id: haul_1
+    type: haul
+    priority: 8
+    depends_on: [sample_1]
+    params: {load: haul_load_point, dump: rom_dump, duration: 4.0}
+
+  - id: sample_2
+    type: sample
+    priority: 7
+    params: {site: sample_site_3, handoff: handoff_point, duration: 6.0}
+
+  - id: haul_2
+    type: haul
+    priority: 7
+    depends_on: [sample_2, haul_1]
+    params: {load: haul_load_point, dump: rom_dump, duration: 4.0}
+
+  - id: inspect_leach_pad
+    type: inspect
+    priority: 2
+    depends_on: [patrol_rom_pad]
+    params: {nodes: [leach_ne, leach_nw], duration: 3.0}

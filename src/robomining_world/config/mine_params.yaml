@@ -1,0 +1,28 @@
+# Open-pit gold mine design inputs (RoboMining.pdf, Phase 1 §1).
+# All distances in metres, angles in degrees. Origin = pit centre at rim level (z = 0).
+
+pit:
+  bench_height: 5.0          # PDF: bench height 5 m
+  num_benches: 4             # 20 m deep pit; keep small so the ramp is < 1 revolution
+  floor_radius: 30.0         # flat working floor at the bottom of the pit
+  bench_face_angle: 70.0     # angle of each individual bench face
+  overall_slope: 40.0        # PDF: overall pit slope 30-45 deg -> berm width is derived
+  ramp_width: 10.0           # PDF: ramp width 10 m
+  ramp_grade: 0.10           # 10 % haul-road grade
+  ramp_exit_bearing: 0.0     # deg, direction (CCW from +x) where the ramp leaves the rim
+  ramp_shoulder_angle: 30.0  # deg, slope of the fill on the ramp's inner (downhill) side
+  ramp_waypoint_spacing: 6.0 # route-graph node spacing along the ramp centreline
+  terrain_margin: 15.0       # flat ground around the rim that is part of the mesh
+  grid_resolution: 1.0       # terrain mesh cell size
+
+site:
+  rom_pad_distance: 200.0    # PDF: ROM pad within ~200 m of the pit exit
+  rom_pad_size: [60.0, 40.0]
+  crusher_offset: 45.0       # east of ROM pad centre
+  conveyor_length: 80.0
+  conveyor_rise: 8.0
+  leach_pad_size: [80.0, 80.0]
+  leach_pad_height: 5.0      # PDF: heap leach stacked ore height 5 m
+  staging_area_offset: 40.0  # parking area east of the pit exit, on the haul road
+  num_ore_samples: 4         # gold-ore sample rocks scattered on the pit floor
+  random_seed: 7
