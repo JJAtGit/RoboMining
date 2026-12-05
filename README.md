@@ -157,6 +157,20 @@ python3 -m pytest src/robomining_world/test src/robomining_fleet/test
   export GZ_CONFIG_PATH=/usr/share/gz
   ```
   The launch file sets this for you. Put the line in `~/.bashrc` for manual `gz` commands.
+* **`symbol lookup error: /snap/core20/.../libpthread.so.0: undefined symbol: __libc_pthread_init`.**
+  You're in a terminal started by a snap app, usually the **VS Code snap's integrated
+  terminal**. It exports `GTK_PATH` and similar variables that make GUI programs load snap's
+  libraries. `mine_sim.launch.py` strips these for Gazebo, and it runs the Gazebo server and GUI
+  as separate processes, so a GUI crash no longer stops the simulation. For other GUI tools
+  (`gz sim -g`, RViz) launched by hand from such a terminal, run
+  ```bash
+  unset GTK_PATH GIO_MODULE_DIR GTK_EXE_PREFIX GTK_IM_MODULE_FILE LOCPATH GSETTINGS_SCHEMA_DIR
+  ```
+  or use a normal system terminal.
+* **The Gazebo GUI was closed.** The simulation and mission keep running. Reopen the GUI with
+  `gz sim -g`, using the same `GZ_PARTITION` if you set one.
+* **`libEGL warning: egl: failed to create dri2 screen`.** Harmless on NVIDIA laptops: Mesa
+  probes first, then the NVIDIA EGL driver is used.
 * **Two simulations interfering.** Isolate a run with its own `GZ_PARTITION` and
   `ROS_DOMAIN_ID`, for example
   ```bash
