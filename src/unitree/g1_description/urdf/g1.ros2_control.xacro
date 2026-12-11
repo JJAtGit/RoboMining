@@ -1,0 +1,332 @@
+<?xml version="1.0"?>
+<!-- ros2_control hardware for the Unitree G1 (29-DOF, rev 1.0) under Gazebo Sim (gz_ros2_control).
+     One effort command interface per joint (limits from the upstream URDF); initial
+     positions come from config/g1_stand_pose.yaml so the robot spawns standing. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="g1_ros2_control" params="pose">
+    <ros2_control name="g1_gz_system" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+      <joint name="left_hip_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-88.0</param>
+          <param name="max">88.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_hip_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_hip_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-139.0</param>
+          <param name="max">139.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_hip_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_hip_yaw_joint">
+        <command_interface name="effort">
+          <param name="min">-88.0</param>
+          <param name="max">88.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_hip_yaw_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_knee_joint">
+        <command_interface name="effort">
+          <param name="min">-139.0</param>
+          <param name="max">139.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_knee_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_ankle_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-35.0</param>
+          <param name="max">35.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_ankle_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_ankle_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-35.0</param>
+          <param name="max">35.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_ankle_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_hip_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-88.0</param>
+          <param name="max">88.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_hip_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_hip_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-139.0</param>
+          <param name="max">139.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_hip_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_hip_yaw_joint">
+        <command_interface name="effort">
+          <param name="min">-88.0</param>
+          <param name="max">88.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_hip_yaw_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_knee_joint">
+        <command_interface name="effort">
+          <param name="min">-139.0</param>
+          <param name="max">139.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_knee_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_ankle_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-35.0</param>
+          <param name="max">35.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_ankle_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_ankle_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-35.0</param>
+          <param name="max">35.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_ankle_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="waist_yaw_joint">
+        <command_interface name="effort">
+          <param name="min">-88.0</param>
+          <param name="max">88.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['waist_yaw_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="waist_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-35.0</param>
+          <param name="max">35.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['waist_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="waist_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-35.0</param>
+          <param name="max">35.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['waist_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_shoulder_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_shoulder_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_shoulder_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_shoulder_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_shoulder_yaw_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_shoulder_yaw_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_elbow_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_elbow_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_wrist_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_wrist_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_wrist_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-5.0</param>
+          <param name="max">5.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_wrist_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="left_wrist_yaw_joint">
+        <command_interface name="effort">
+          <param name="min">-5.0</param>
+          <param name="max">5.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['left_wrist_yaw_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_shoulder_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_shoulder_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_shoulder_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_shoulder_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_shoulder_yaw_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_shoulder_yaw_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_elbow_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_elbow_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_wrist_roll_joint">
+        <command_interface name="effort">
+          <param name="min">-25.0</param>
+          <param name="max">25.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_wrist_roll_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_wrist_pitch_joint">
+        <command_interface name="effort">
+          <param name="min">-5.0</param>
+          <param name="max">5.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_wrist_pitch_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="right_wrist_yaw_joint">
+        <command_interface name="effort">
+          <param name="min">-5.0</param>
+          <param name="max">5.0</param>
+        </command_interface>
+        <state_interface name="position">
+          <param name="initial_value">${pose['right_wrist_yaw_joint']}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+    </ros2_control>
+  </xacro:macro>
+</robot>

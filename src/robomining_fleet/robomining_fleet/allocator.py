@@ -41,7 +41,9 @@ class TaskBook:
     max_attempts: int = 2
 
     @classmethod
-    def from_mission(cls, mission: dict) -> "TaskBook":
+    def from_mission(cls, mission: dict, homes: dict | None = None) -> "TaskBook":
+        """Build the task book. With ``finish: {return_home: true}`` in the mission and
+        ``homes`` ({robot_id: parking node}), add one return-home task per robot."""
         book = cls()
         for d in mission["tasks"]:
             t = Task.from_dict(d)
@@ -52,7 +54,29 @@ class TaskBook:
             for dep in rec.task.depends_on:
                 if dep not in book.tasks:
                     raise ValueError(f"task {rec.task.id} depends on unknown task {dep}")
+        if mission.get("finish", {}).get("return_home", False):
+            if not homes:
+                raise ValueError("mission asks robots to return home but no homes were given")
+            for robot, node in homes.items():
+                tid = f"return_home_{robot}"
+                if tid in book.tasks:
+                    raise ValueError(f"task id {tid} is reserved")
+                book.tasks[tid] = TaskRecord(Task(
+                    id=tid, type="goto", params={"node": node, "robot": robot, "land": True},
+                    priority=-1000, capability=None, return_home=True))
         return book
+
+    def has_work_for(self, robot: "RobotInfo") -> bool:
+        """True while some unfinished, unassigned work task could still go to ``robot``."""
+        for rec in self.tasks.values():
+            t = rec.task
+            if t.return_home or rec.state not in (PENDING, BLOCKED):
+                continue
+            if t.params.get("robot", robot.id) != robot.id:
+                continue
+            if t.capability is None or t.capability in robot.capabilities:
+                return True
+        return False
 
     def ready(self) -> list[TaskRecord]:
         out = []
@@ -87,6 +111,11 @@ def allocate(book: TaskBook, robots: dict[str, RobotInfo],
     free = [r for r in robots.values() if r.state == "IDLE" and r.id not in busy]
     out = []
     for rec in book.ready():
+        if rec.task.return_home:
+            # go home only once nothing left in the mission could still need this robot
+            robot = robots.get(rec.task.params["robot"])
+            if robot is None or book.has_work_for(robot):
+                continue
         cands = [r for r in free if rec.task.capability is None or rec.task.capability in r.capabilities]
         if "robot" in rec.task.params:  # explicit pinning
             cands = [r for r in cands if r.id == rec.task.params["robot"]]
@@ -105,4 +134,8 @@ def allocate(book: TaskBook, robots: dict[str, RobotInfo],
         rec.attempts += 1
         free.remove(best)
         out.append((rec.task.id, best.id))
+        home = book.tasks.get(f"return_home_{best.id}")
+        if not rec.task.return_home and home and home.state in DONE:
+            # a retried task pulled the robot back out: send it home again afterwards
+            home.state, home.robot, home.detail, home.attempts = PENDING, "", "re-armed", 0
     return out

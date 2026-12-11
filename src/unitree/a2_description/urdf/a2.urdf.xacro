@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<!-- Unitree A2 for ROS 2 Jazzy + Gazebo Harmonic.
+
+     urdf/a2_upstream.urdf is the official model from unitreerobotics/unitree_ros,
+     imported by src/unitree/import_unitree_assets.py (mesh paths rewritten to
+     package://a2_description/meshes, Gazebo Classic tags removed). This wrapper adds what
+     ROS 2 needs: ros2_control hardware, the gz_ros2_control plugin and an IMU.
+
+     Args:
+       namespace  ROS namespace of the controller manager ("" = global)
+       fixed      true = bolt the base to the world (test rig: no balance needed)
+       controllers  controller YAML passed to gz_ros2_control -->
+<robot name="a2" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="namespace" default=""/>
+  <xacro:arg name="fixed" default="false"/>
+  <xacro:arg name="controllers" default="$(find a2_description)/config/a2_controllers.yaml"/>
+
+  <xacro:include filename="$(find a2_description)/urdf/a2_upstream.urdf"/>
+  <xacro:include filename="$(find a2_description)/urdf/a2.ros2_control.xacro"/>
+
+  <xacro:property name="stand" value="${xacro.load_yaml('$(find a2_description)/config/a2_stand_pose.yaml')}"/>
+  <xacro:a2_ros2_control pose="${stand['joints']}"/>
+
+  <xacro:if value="$(arg fixed)">
+    <link name="world"/>
+    <joint name="world_to_base_link" type="fixed">
+      <parent link="world"/>
+      <child link="base_link"/>
+      <origin xyz="0 0 ${stand['base_height'] + 0.25}" rpy="0 0 0"/>
+    </joint>
+  </xacro:if>
+
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(arg controllers)</parameters>
+      <ros>
+        <namespace>$(arg namespace)</namespace>
+      </ros>
+    </plugin>
+  </gazebo>
+
+  <!-- IMU on the base link; Gazebo topic <model>/imu, bridged to ROS by the launch file -->
+  <gazebo reference="base_link">
+    <sensor name="imu" type="imu">
+      <always_on>true</always_on>
+      <update_rate>200</update_rate>
+      <topic>a2/imu</topic>
+      <gz_frame_id>base_link</gz_frame_id>
+    </sensor>
+  </gazebo>
+</robot>

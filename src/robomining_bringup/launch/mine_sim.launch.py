@@ -4,6 +4,7 @@ ros2 launch robomining_bringup mine_sim.launch.py [gui:=false] [fleet:=...] [mis
                                                   [mine_params:=...] [run_mission:=true]
 """
 import os
+import sys
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
@@ -18,6 +19,9 @@ from launch_ros.actions import Node
 
 from robomining_world.generate import generate
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from gz_env import clean_gz_env  # noqa: E402
+
 
 def _setup(context, *args, **kwargs):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
@@ -26,7 +30,7 @@ def _setup(context, *args, **kwargs):
     with open(res["fleet"]) as f:
         robots = yaml.safe_load(f)["robots"]
 
-    env = _clean_gz_env()
+    env = clean_gz_env()
     server_args = ["-s", "-r", res["world"]]
     if lc("gui") != "true":
         server_args.insert(2, "--headless-rendering")
@@ -62,30 +66,6 @@ def _setup(context, *args, **kwargs):
             msg="[robomining] Gazebo GUI exited; simulation and mission keep running (Ctrl-C to stop). "
                 "Reopen it with: gz sim -g")]))]
     return actions
-
-
-# Variables that snap-packaged apps (e.g. the VS Code snap's integrated terminal)
-# export and that make GUI programs load snap's libraries, crashing gz sim with
-# "symbol lookup error: /snap/core20/.../libpthread.so.0".
-_SNAP_LEAK_VARS = {
-    "GTK_PATH", "GTK_EXE_PREFIX", "GTK_IM_MODULE_FILE", "GIO_MODULE_DIR", "GDK_PIXBUF_MODULE_FILE",
-    "GDK_PIXBUF_MODULEDIR", "GSETTINGS_SCHEMA_DIR", "LOCPATH", "GTK_DATA_PREFIX",
-}
-_PATH_LISTS = {"LD_LIBRARY_PATH", "LD_PRELOAD", "QT_PLUGIN_PATH"}
-
-
-def _clean_gz_env() -> dict:
-    env = {}
-    for k, v in os.environ.items():
-        if k in _SNAP_LEAK_VARS and "/snap/" in v:
-            continue
-        if k in _PATH_LISTS:
-            v = os.pathsep.join(p for p in v.split(os.pathsep) if "/snap/" not in p)
-            if not v:
-                continue
-        env[k] = v
-    env["GZ_CONFIG_PATH"] = "/usr/share/gz"
-    return env
 
 
 def generate_launch_description():

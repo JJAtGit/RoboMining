@@ -6,13 +6,19 @@ from robomining_fleet.missions import plan_for
 from robomining_fleet.routing import SiteGraph
 
 
-def fleet():
+HOMES = {"m350": "park_1", "a2": "park_2", "go2": "park_3", "ugv": "park_6", "g1": "park_7"}
+
+
+def fleet(site_map=None):
+    pos = {}
+    for rid, node in HOMES.items():
+        pos[rid] = tuple(site_map["nodes"][node]["xyz"]) if site_map else (90.0, -25.0, 0.0)
     return {
-        "m350": RobotInfo("m350", "air", ["survey", "map"], (80, -20, 0.3), "IDLE"),
-        "a2": RobotInfo("a2", "ground", ["patrol", "inspect"], (90, -30, 0.2), "IDLE"),
-        "go2": RobotInfo("go2", "ground", ["inspect", "patrol", "map"], (95, -30, 0.2), "IDLE"),
-        "ugv": RobotInfo("ugv", "ground", ["haul"], (100, -20, 0.6), "IDLE"),
-        "g1": RobotInfo("g1", "ground", ["sample"], (4, 4, -19.8), "IDLE"),
+        "m350": RobotInfo("m350", "air", ["survey", "map"], pos["m350"], "IDLE"),
+        "a2": RobotInfo("a2", "ground", ["patrol", "inspect"], pos["a2"], "IDLE"),
+        "go2": RobotInfo("go2", "ground", ["inspect", "patrol", "map"], pos["go2"], "IDLE"),
+        "ugv": RobotInfo("ugv", "ground", ["haul"], pos["ugv"], "IDLE"),
+        "g1": RobotInfo("g1", "ground", ["sample"], pos["g1"], "IDLE"),
     }
 
 
@@ -22,8 +28,8 @@ def cost_fn(graph):
 
 def test_demo_mission_first_round(site_map, mission):
     g = SiteGraph(site_map)
-    book = TaskBook.from_mission(mission)
-    out = dict(allocate(book, fleet(), cost_fn(g)))
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    out = dict(allocate(book, fleet(site_map), cost_fn(g)))
     assert out["survey_pit"] == "m350"
     assert out["sample_1"] == "g1"
     assert {out["patrol_rom_pad"], out["inspect_plant"]} == {"a2", "go2"}
@@ -33,8 +39,8 @@ def test_demo_mission_first_round(site_map, mission):
 
 def test_dependency_unblocks_after_success(site_map, mission):
     g = SiteGraph(site_map)
-    book = TaskBook.from_mission(mission)
-    robots = fleet()
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    robots = fleet(site_map)
     allocate(book, robots, cost_fn(g))
     book.mark("sample_1", SUCCEEDED)
     robots["g1"].state = "IDLE"
@@ -45,8 +51,8 @@ def test_dependency_unblocks_after_success(site_map, mission):
 
 def test_failure_retries_then_propagates(site_map, mission):
     g = SiteGraph(site_map)
-    book = TaskBook.from_mission(mission)
-    robots = fleet()
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    robots = fleet(site_map)
     allocate(book, robots, cost_fn(g))
     book.mark("sample_1", FAILED, "stalled")
     assert book.tasks["sample_1"].state == PENDING  # first failure -> retry
@@ -59,6 +65,67 @@ def test_failure_retries_then_propagates(site_map, mission):
 
 def test_offline_robots_get_nothing(site_map, mission):
     g = SiteGraph(site_map)
-    book = TaskBook.from_mission(mission)
-    robots = {k: RobotInfo(v.id, v.kind, v.capabilities, v.pose, "OFFLINE") for k, v in fleet().items()}
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    robots = {k: RobotInfo(v.id, v.kind, v.capabilities, v.pose, "OFFLINE") for k, v in fleet(site_map).items()}
     assert allocate(book, robots, cost_fn(g)) == []
+
+
+def finish_all_work(book):
+    for rec in book.tasks.values():
+        if not rec.task.return_home:
+            rec.state = SUCCEEDED
+
+
+def test_return_home_tasks_generated(mission):
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    homes = {r.task.params["robot"]: r.task.params["node"]
+             for r in book.tasks.values() if r.task.return_home}
+    assert homes == HOMES
+    assert all(r.task.params["land"] for r in book.tasks.values() if r.task.return_home)
+
+
+def test_no_one_goes_home_while_work_remains(site_map, mission):
+    g = SiteGraph(site_map)
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    out = dict(allocate(book, fleet(site_map), cost_fn(g)))
+    assert not any(t.startswith("return_home") for t in out)
+
+
+def test_robot_goes_home_when_nothing_left_for_it(site_map, mission):
+    g = SiteGraph(site_map)
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    robots = fleet(site_map)
+    book.tasks["survey_pit"].state = SUCCEEDED   # the only survey task: drone is done
+    out = dict(allocate(book, robots, cost_fn(g)))
+    assert out.get("return_home_m350") == "m350"
+    assert "return_home_ugv" not in out            # hauls still blocked -> ugv must wait
+
+
+def test_whole_fleet_heads_home_after_last_task(site_map, mission):
+    g = SiteGraph(site_map)
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    finish_all_work(book)
+    out = dict(allocate(book, fleet(site_map), cost_fn(g)))
+    assert {t for t in out if t.startswith("return_home")} == {f"return_home_{r}" for r in HOMES}
+    assert all(out[f"return_home_{r}"] == r for r in HOMES)
+
+
+def test_home_trip_rearmed_when_retry_needs_robot_again(site_map, mission):
+    g = SiteGraph(site_map)
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    robots = fleet(site_map)
+    finish_all_work(book)
+    book.tasks["return_home_g1"].state = SUCCEEDED
+    book.tasks["sample_2"].state = PENDING          # e.g. a retry came back
+    out = dict(allocate(book, robots, cost_fn(g)))
+    assert out.get("sample_2") == "g1"
+    assert book.tasks["return_home_g1"].state == PENDING
+
+
+def test_mission_not_complete_until_fleet_is_home(mission):
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    finish_all_work(book)
+    assert not book.complete()
+    for rec in book.tasks.values():
+        rec.state = SUCCEEDED
+    assert book.complete()

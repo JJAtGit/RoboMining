@@ -1,0 +1,16 @@
+# Unitree Go2 standing pose (rad). Joints not listed stand at 0.
+# Also the ros2_control initial joint positions, so the robot spawns standing.
+base_height: 0.32   # base-link height above the ground in this pose (m)
+joints:
+  FL_hip_joint: 0.100
+  FL_thigh_joint: 0.800
+  FL_calf_joint: -1.500
+  FR_hip_joint: -0.100
+  FR_thigh_joint: 0.800
+  FR_calf_joint: -1.500
+  RL_hip_joint: 0.100
+  RL_thigh_joint: 1.000
+  RL_calf_joint: -1.500
+  RR_hip_joint: -0.100
+  RR_thigh_joint: 1.000
+  RR_calf_joint: -1.500

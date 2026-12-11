@@ -5,3 +5,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .vscode/browse.vc.db*
+# imported Unitree models (src/unitree/import_unitree_assets.py)
+src/unitree/*_description/meshes/
+src/unitree/*_description/urdf/*_upstream.urdf
+src/unitree/*_description/LICENSE.unitree

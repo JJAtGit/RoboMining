@@ -58,8 +58,8 @@ mission.yaml ─────┴────────────────�
 * **Topic contract.** Each robot provides `/<name>/cmd_vel`, `/<name>/odom` (world frame),
   `/<name>/imu` and its sensor topics. Any robot model that meets this contract can be dropped in.
 * **Robot proxies.** Each robot has its real footprint, mass and sensor suite, but moves on a
-  hidden skid-steer base (ground) or a velocity-controlled body (air). Real URDFs with legged
-  and flight controllers replace them in M3.
+  hidden differential-drive base with caster balls (ground) or a velocity-controlled body (air). The official Unitree URDFs are
+  packaged (M3.1); they replace the stand-ins once a locomotion controller drives them.
 
 ## 4. Milestones
 
@@ -78,6 +78,7 @@ Status key: ✅ done · 🟡 in progress · ⬜ not started
 | 1.7 | Robot agent (waypoint follower + timed task actions + heartbeat) | ✅ |
 | 1.8 | Task allocator: capability-, cost- and dependency-aware greedy assignment with retry | ✅ |
 | 1.9 | Demo mission: survey + ROM patrol + plant inspection + sample→haul collaboration | ✅ |
+| 1.9a | Fleet starts and finishes parked together: an 8-slot staging lot with per-slot approach lanes, generated `return_home` tasks, vertical drone take-off and landing | ✅ |
 | 1.10 | Unit tests for geometry, generator, routing, missions, allocator and control | ✅ |
 | 1.11 | Headless end-to-end mission run verified: **MISSION COMPLETE 8/8** (UGV ramp round-trips ≈330–475 s sim), clean Ctrl-C shutdown | ✅ |
 | 1.12 | RViz config + fleet visualisation (robot poses, routes, task states) | ⬜ |
@@ -96,8 +97,11 @@ mission to `MISSION COMPLETE` with every robot moving on real terrain.
 
 ### M3: Real robot models and controllers ⬜
 
-* Import the Unitree `go2/a2/g1` descriptions (unitree_ros / unitree_mujoco) and a legged
-  controller (CHAMP for the quadrupeds, or an RL locomotion policy). Keep the topic contract.
+| # | Item | Status |
+|---|------|--------|
+| 3.1 | Import the official Unitree `go2/a2/g1` descriptions from unitree_ros (pinned commit) as ROS 2 `ament_cmake` packages; `gz_ros2_control` with effort interfaces, JTC (PD) + inactive effort controller, IMU, stand pose; `unitree_gz.launch.py` | ✅ all three stand and follow trajectories in Gazebo (G1 on the fixed rig) |
+| 3.2 | Locomotion: CHAMP for the quadrupeds, or an RL policy (unitree_rl_gym / Isaac Lab) on `joint_effort_controller`; or unitree_mujoco for SDK2 `rt/lowcmd` testing | ⬜ |
+| 3.3 | Swap the stand-ins in the mine for the real models once they walk; keep the topic contract (`/<name>/cmd_vel`, `/<name>/odom`) | ⬜ |
 * PX4/ArduPilot SITL or a multicopter motor model for the M350 / FlyCart.
 * Nav2 per robot (costmaps from LiDAR) to replace straight-line waypoint following.
 * Validate the 45° slope and grasping limits conservatively (sim-to-real gap, per the brief).

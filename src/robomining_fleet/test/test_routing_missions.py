@@ -20,7 +20,7 @@ def test_pit_floor_to_rom_goes_up_the_ramp(site_map):
 def test_every_node_reachable(site_map):
     g = SiteGraph(site_map)
     for n in g.nodes:
-        g.shortest_path("staging_area", n)
+        g.shortest_path("park_1", n)
 
 
 def test_surface_robot_does_not_snap_to_floor(site_map):
@@ -53,3 +53,20 @@ def test_survey_covers_pit_at_altitude(site_map):
     assert all(z == 35 for _, _, z in plan.waypoints)
     ys = sorted({y for _, y, _ in plan.waypoints})
     assert ys[0] < -site_map["pit"]["rim_radius"] and ys[-1] > site_map["pit"]["rim_radius"] - 25
+
+
+def test_drone_takes_off_vertically_and_lands_on_its_slot(site_map):
+    g = SiteGraph(site_map)
+    home = g.xyz("park_1")
+    t = Task.from_dict({"id": "h", "type": "goto", "params": {"node": "park_1", "land": True}})
+    plan = plan_for(t, g, "air", (150.0, 10.0, 0.3), cruise_altitude=35.0)
+    assert plan.waypoints[0] == (150.0, 10.0, 35.0)               # straight up first
+    assert plan.waypoints[-2][:2] == home[:2] and plan.waypoints[-2][2] == 35.0
+    assert plan.waypoints[-1][:2] == home[:2] and plan.waypoints[-1][2] < 1.0  # touch down
+
+
+def test_ground_robot_parks_through_its_approach_lane(site_map):
+    g = SiteGraph(site_map)
+    t = Task.from_dict({"id": "h", "type": "goto", "params": {"node": "park_3"}})
+    plan = plan_for(t, g, "ground", g.xyz("rom_dump"))
+    assert plan.route[-2:] == ["park_3_approach", "park_3"]

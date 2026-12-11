@@ -1,0 +1,123 @@
+# ros2_control controllers for the Unitree G1 (29-DOF, rev 1.0) in Gazebo (gz_ros2_control).
+# '/**/' matches any namespace, so the same file works for namespaced fleet robots.
+#
+# Every joint exposes an *effort* command interface, as on the real robot's motor drivers.
+#  - joint_trajectory_controller (active): PD in torque towards trajectory set-points,
+#    so the robot holds its stand pose. Gains are for simulation, not the real robot.
+#  - joint_effort_controller (loaded inactive): raw torques on
+#    ~/joint_effort_controller/commands, for an external locomotion controller
+#    (RL policy, MPC, CHAMP). Switch with:
+#      ros2 control switch_controllers --deactivate joint_trajectory_controller \
+#        --activate joint_effort_controller
+/**/controller_manager:
+  ros__parameters:
+    update_rate: 1000
+    use_sim_time: true
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    joint_trajectory_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    joint_effort_controller:
+      type: effort_controllers/JointGroupEffortController
+
+/**/joint_trajectory_controller:
+  ros__parameters:
+    use_sim_time: true
+    command_interfaces: [effort]
+    state_interfaces: [position, velocity]
+    allow_partial_joints_goal: true
+    open_loop_control: false
+    joints:
+      - left_hip_pitch_joint
+      - left_hip_roll_joint
+      - left_hip_yaw_joint
+      - left_knee_joint
+      - left_ankle_pitch_joint
+      - left_ankle_roll_joint
+      - right_hip_pitch_joint
+      - right_hip_roll_joint
+      - right_hip_yaw_joint
+      - right_knee_joint
+      - right_ankle_pitch_joint
+      - right_ankle_roll_joint
+      - waist_yaw_joint
+      - waist_roll_joint
+      - waist_pitch_joint
+      - left_shoulder_pitch_joint
+      - left_shoulder_roll_joint
+      - left_shoulder_yaw_joint
+      - left_elbow_joint
+      - left_wrist_roll_joint
+      - left_wrist_pitch_joint
+      - left_wrist_yaw_joint
+      - right_shoulder_pitch_joint
+      - right_shoulder_roll_joint
+      - right_shoulder_yaw_joint
+      - right_elbow_joint
+      - right_wrist_roll_joint
+      - right_wrist_pitch_joint
+      - right_wrist_yaw_joint
+    gains:
+        left_hip_pitch_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        left_hip_roll_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        left_hip_yaw_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        left_knee_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        left_ankle_pitch_joint: {p: 40.0, d: 2.0, i: 0.0, i_clamp: 0.0}
+        left_ankle_roll_joint: {p: 40.0, d: 0.3, i: 0.0, i_clamp: 0.0}
+        right_hip_pitch_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        right_hip_roll_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        right_hip_yaw_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        right_knee_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        right_ankle_pitch_joint: {p: 40.0, d: 2.0, i: 0.0, i_clamp: 0.0}
+        right_ankle_roll_joint: {p: 40.0, d: 0.3, i: 0.0, i_clamp: 0.0}
+        waist_yaw_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        waist_roll_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        waist_pitch_joint: {p: 150.0, d: 4.0, i: 0.0, i_clamp: 0.0}
+        left_shoulder_pitch_joint: {p: 40.0, d: 1.0, i: 0.0, i_clamp: 0.0}
+        left_shoulder_roll_joint: {p: 40.0, d: 1.0, i: 0.0, i_clamp: 0.0}
+        left_shoulder_yaw_joint: {p: 40.0, d: 1.0, i: 0.0, i_clamp: 0.0}
+        left_elbow_joint: {p: 40.0, d: 1.0, i: 0.0, i_clamp: 0.0}
+        left_wrist_roll_joint: {p: 20.0, d: 0.3, i: 0.0, i_clamp: 0.0}
+        left_wrist_pitch_joint: {p: 20.0, d: 0.5, i: 0.0, i_clamp: 0.0}
+        left_wrist_yaw_joint: {p: 20.0, d: 0.5, i: 0.0, i_clamp: 0.0}
+        right_shoulder_pitch_joint: {p: 40.0, d: 1.0, i: 0.0, i_clamp: 0.0}
+        right_shoulder_roll_joint: {p: 40.0, d: 1.0, i: 0.0, i_clamp: 0.0}
+        right_shoulder_yaw_joint: {p: 40.0, d: 1.0, i: 0.0, i_clamp: 0.0}
+        right_elbow_joint: {p: 40.0, d: 1.0, i: 0.0, i_clamp: 0.0}
+        right_wrist_roll_joint: {p: 20.0, d: 0.3, i: 0.0, i_clamp: 0.0}
+        right_wrist_pitch_joint: {p: 20.0, d: 0.5, i: 0.0, i_clamp: 0.0}
+        right_wrist_yaw_joint: {p: 20.0, d: 0.5, i: 0.0, i_clamp: 0.0}
+
+/**/joint_effort_controller:
+  ros__parameters:
+    use_sim_time: true
+    joints:
+      - left_hip_pitch_joint
+      - left_hip_roll_joint
+      - left_hip_yaw_joint
+      - left_knee_joint
+      - left_ankle_pitch_joint
+      - left_ankle_roll_joint
+      - right_hip_pitch_joint
+      - right_hip_roll_joint
+      - right_hip_yaw_joint
+      - right_knee_joint
+      - right_ankle_pitch_joint
+      - right_ankle_roll_joint
+      - waist_yaw_joint
+      - waist_roll_joint
+      - waist_pitch_joint
+      - left_shoulder_pitch_joint
+      - left_shoulder_roll_joint
+      - left_shoulder_yaw_joint
+      - left_elbow_joint
+      - left_wrist_roll_joint
+      - left_wrist_pitch_joint
+      - left_wrist_yaw_joint
+      - right_shoulder_pitch_joint
+      - right_shoulder_roll_joint
+      - right_shoulder_yaw_joint
+      - right_elbow_joint
+      - right_wrist_roll_joint
+      - right_wrist_pitch_joint
+      - right_wrist_yaw_joint

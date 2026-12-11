@@ -3,9 +3,17 @@
 #   crusher/conveyor/leach pad, the G1 collects ore samples on the pit floor and
 #   drops them at the handoff zone, and the UGV hauls each sample to the ROM pad.
 #
+# Start and finish: every robot starts parked in the staging area (fleet.yaml),
+# and with finish.return_home each robot drives (or flies and lands) back to its
+# own parking slot once no remaining task could still need it. The mission is
+# complete when the whole fleet is parked together again.
+#
 # Fields: id, type (survey|patrol|inspect|sample|haul|goto), params,
 #         depends_on (task ids that must SUCCEED first), priority (higher first),
 #         capability (override), params.robot (pin to a robot).
+
+finish:
+  return_home: true
 
 tasks:
   - id: survey_pit

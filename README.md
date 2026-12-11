@@ -44,6 +44,9 @@ src/
   robomining_world/        procedural mine generator -> SDF world, terrain mesh, site graph, bridge config
   robomining_fleet/        task_allocator + robot_agent nodes; routing / mission / allocation / control (pure Python)
   robomining_bringup/      mine_sim.launch.py, fleet.yaml, mission_demo.yaml
+  unitree/                 official Unitree Go2 / A2 / G1 models adapted for ROS 2 + gz_ros2_control
+    import_unitree_assets.py   fetches the upstream URDFs + meshes (pinned commit)
+    {go2,a2,g1}_description/   ament_cmake packages: xacro wrapper, ros2_control, controllers
 docs/
   PROJECT_PLAN.md          understanding of the brief, architecture, milestones
 ```
@@ -53,6 +56,8 @@ docs/
 * Ubuntu 24.04, ROS 2 Jazzy, Gazebo Harmonic (`gz-harmonic`)
 * `ros-jazzy-ros-gz-bridge`, `ros-jazzy-ros-gz-sim`
 * `python3-numpy`, `python3-yaml`
+* For the Unitree models: `ros-jazzy-gz-ros2-control`, `ros-jazzy-ros2-controllers`
+  (and optionally `ros-jazzy-ros2controlcli` for the `ros2 control` command)
 
 ## Build
 
@@ -62,6 +67,13 @@ cd ~/Projects/RoboMining
 
 ```bash
 source /opt/ros/jazzy/setup.bash
+```
+
+Import the official Unitree models once after cloning. They are fetched from GitHub,
+not committed:
+
+```bash
+python3 src/unitree/import_unitree_assets.py
 ```
 
 ```bash
@@ -103,6 +115,16 @@ ros2 run robomining_world generate_world --mine-params src/robomining_world/conf
 
 ### Watching the fleet
 
+Every new terminal must source the workspace first. Otherwise `ros2 topic echo` reports
+"The message type 'robomining_interfaces/msg/TaskState' is invalid":
+
+```bash
+source ~/Projects/RoboMining/install/setup.bash
+```
+
+`/fleet/tasks` prints only when a task changes state. `/fleet/status` is a 1 Hz heartbeat
+from every robot.
+
 ```bash
 ros2 topic echo /fleet/tasks
 ```
@@ -111,18 +133,70 @@ ros2 topic echo /fleet/tasks
 ros2 topic echo /fleet/status --field state
 ```
 
+To drive a robot by hand, launch with `run_mission:=false`. During a mission its agent sends
+`cmd_vel` at 20 Hz and overrides you. Publish at a steady rate, not `--once`:
+
 ```bash
-ros2 topic pub --once /go2_scout/cmd_vel geometry_msgs/msg/Twist "{linear: {x: 1.0}}"
+ros2 topic pub -r 10 /go2_scout/cmd_vel geometry_msgs/msg/Twist "{linear: {x: 1.0}}"
 ```
 
 Every robot uses its name as its ROS namespace: `/<robot>/cmd_vel`, `/<robot>/odom` (world
 frame), `/<robot>/imu`, `/<robot>/lidar` (+ `/points`), `/<robot>/camera/image` and
 `/<robot>/execute_task` (action).
 
+### Official Unitree models (Go2, A2, G1)
+
+The `src/unitree/` packages wrap the official models from
+[unitreerobotics/unitree_ros](https://github.com/unitreerobotics/unitree_ros) (BSD-3-Clause)
+for ROS 2 Jazzy and Gazebo Harmonic. Unitree ships them as ROS 1 or plain assets. The
+import script rewrites their mesh paths to `package://`, strips the Gazebo Classic plugins,
+and pins the upstream commit. Each `<robot>.urdf.xacro` then adds the ROS 2 parts:
+
+* a `<ros2_control>` block with an effort command interface on every joint (limits from upstream);
+* the `gz_ros2_control` plugin, with controllers in `config/<robot>_controllers.yaml`;
+* an IMU on the base link;
+* a standing pose (`config/<robot>_stand_pose.yaml`) used as the initial joint positions.
+
+Spawn one robot on a flat test world:
+
+```bash
+ros2 launch robomining_bringup unitree_gz.launch.py robot:=go2
+```
+
+`robot:=a2` and `robot:=g1` work the same way. Add `fixed:=true` to bolt the base to the world
+as a test rig. The G1 needs this: it cannot balance on its own.
+
+`joint_trajectory_controller` holds the stand pose with PD torque control. Measured in a
+headless run:
+
+| Robot | Base height standing | Joint error holding the pose | Trajectory (crouch / knees + arms) |
+|---|---|---|---|
+| Go2 | 0.31 m (FK 0.32 m) | max 4.5°, mean 1.8° | completes; base drops to 0.22 m |
+| A2 | 0.40 m (FK 0.42 m) | max 3.6°, mean 1.3° | completes; base drops to 0.29 m |
+| G1 (`fixed:=true`) | on the rig | max 1.7°, mean 0.3° | completes |
+
+To move the joints:
+
+```bash
+ros2 action send_goal /joint_trajectory_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [FL_thigh_joint, FR_thigh_joint], points: [{positions: [1.2, 1.2], time_from_start: {sec: 1}}]}}"
+```
+
+**Walking is not included.** Gazebo provides joint control only, not Unitree's on-board
+locomotion firmware. `joint_effort_controller` is loaded inactive so an external
+controller (an RL policy from unitree_rl_gym / Isaac Lab, MPC, or CHAMP for the
+quadrupeds) can take over the joints. Until then, the mine fleet keeps using the wheeled
+stand-ins described in [Design notes](#design-notes).
+
 ## Demo mission
 
 [`mission_demo.yaml`](src/robomining_bringup/config/mission_demo.yaml), from brief Phase 3
-Steps 2–3:
+Steps 2–3.
+
+**Start and finish together.** The whole fleet starts parked in the staging-area lot, in
+slots 6 m apart, and ends parked there again. The lot has two rows of four slots, and each
+slot is entered by its own approach lane. Through-traffic is routed around the lot, so
+moving robots never pass between parked ones. Slots are set in
+[`fleet.yaml`](src/robomining_bringup/config/fleet.yaml), or assigned in order when left out.
 
 1. **survey_pit**: the M350 flies a lawn-mower pattern over the pit at 35 m.
 2. **patrol_rom_pad**: two loops of the ROM pad corners (A2 or Go2).
@@ -133,17 +207,25 @@ Steps 2–3:
 The allocator assigns each ready task to the idle robot with the right capability and the
 shortest route. Dependencies, priorities and one retry are handled automatically.
 
+6. **return_home_<robot>** (generated by `finish: {return_home: true}`): each robot drives
+   back to its own slot once no remaining task could still need it. The drone climbs
+   vertically before leaving the lot, flies over at cruise altitude and descends vertically
+   onto its slot. Robots that finish early go home early, so arrivals are staggered. The
+   mission is complete only when the whole fleet is parked together again.
+
 ## Tests
 
 ```bash
-python3 -m pytest src/robomining_world/test src/robomining_fleet/test
+python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/unitree/test
 ```
 
 ## Design notes
 
 * **Robot proxies.** Each robot has its real footprint, mass and sensors, but moves on a hidden
-  skid-steer base (ground) or a velocity-controlled body (air). Real Unitree/DJI models and
-  controllers come in milestone M3. Any model that provides the same topics works with the
+  differential-drive base with caster balls (ground), which pivots cleanly on the spot, or a
+  velocity-controlled body (air). The official Unitree models are
+  already packaged (see above), but they need a locomotion controller before they can
+  replace the stand-ins (milestone M3). Any model that provides the same topics works with the
   fleet code unchanged.
 * **Isaac Sim path.** Geometry, site graph, routing, allocation and control have no ROS or
   Gazebo dependencies, so only the world exporter and robot models need porting.

@@ -39,6 +39,8 @@ class RobotAgent(Node):
         self.max_lin = float(self.declare_parameter("max_linear_speed", 1.0).value)
         self.max_ang = float(self.declare_parameter("max_angular_speed", 1.0).value)
         self.tol = float(self.declare_parameter("goal_tolerance", 2.0 if self.kind == "ground" else 1.5).value)
+        # last waypoint of a task: park precisely in the slot / touch down
+        self.final_tol = float(self.declare_parameter("final_tolerance", 1.0 if self.kind == "ground" else 0.3).value)
         self.stall_timeout = float(self.declare_parameter("stall_timeout", 60.0).value)
 
         self._lock = threading.Lock()
@@ -119,7 +121,8 @@ class RobotAgent(Node):
             for loop in range(loops):
                 for i, wp in enumerate(wps):
                     fb.waypoint_index, fb.waypoint_count, fb.loop = i, len(wps), loop
-                    ok, msg = self._drive_to(wp, goal_handle, fb)
+                    last = loop == loops - 1 and i == len(wps) - 1
+                    ok, msg = self._drive_to(wp, goal_handle, fb, self.final_tol if last else self.tol)
                     if not ok:
                         raise _Abort(msg)
                     act = g.waypoint_actions[i] if i < len(g.waypoint_actions) else ""
@@ -149,7 +152,7 @@ class RobotAgent(Node):
         self.state, self.task_id = "IDLE", ""
         return res
 
-    def _drive_to(self, wp, goal_handle, fb):
+    def _drive_to(self, wp, goal_handle, fb, tol):
         clock = self.get_clock()
         best, best_t = math.inf, clock.now().nanoseconds
         fb.phase = "MOVING"
@@ -169,7 +172,7 @@ class RobotAgent(Node):
             else:
                 v, w, dist = ground_cmd((x, y, yaw), wp, self.max_lin, self.max_ang)
                 cmd.linear.x, cmd.angular.z = v, w
-            if dist < self.tol:
+            if dist < tol:
                 if self.kind == "air":
                     self._stop()
                 return True, "reached"

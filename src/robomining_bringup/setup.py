@@ -11,6 +11,7 @@ setup(
         ("share/" + package, ["package.xml"]),
         ("share/" + package + "/config", glob("config/*.yaml")),
         ("share/" + package + "/launch", glob("launch/*.py")),
+        ("share/" + package + "/worlds", glob("worlds/*.sdf")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,

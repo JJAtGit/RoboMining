@@ -26,6 +26,7 @@ class Stop:
     target: str | tuple          # site node name, or explicit world xyz (air robots)
     action: str = ""
     duration: float = 0.0
+    land: bool = False           # air robots: descend onto the node instead of hovering above it
 
 
 @dataclass
@@ -37,6 +38,8 @@ class Task:
     priority: int = 0
     capability: str | None = None
     loops: int = 1
+    return_home: bool = False    # generated end-of-mission task: go back to the parking slot
+
 
     @classmethod
     def from_dict(cls, d: dict) -> "Task":
@@ -66,7 +69,7 @@ def task_stops(task: Task, graph: SiteGraph) -> list[Stop]:
         return [Stop(p.get("load", "haul_load_point"), "load", d),
                 Stop(p.get("dump", "rom_dump"), "dump", d)]
     if task.type == "goto":
-        return [Stop(p["node"])]
+        return [Stop(p["node"], land=bool(p.get("land", False)))]
     raise ValueError(task.type)
 
 
@@ -97,14 +100,29 @@ def plan_for(task: Task, graph: SiteGraph, robot_kind: str, start_pos, cruise_al
     stops = task_stops(task, graph)
     route, wps, acts, durs = [], [], [], []
     pos, cost = tuple(start_pos), 0.0
+
+    def add(name, xyz, action="", duration=0.0):
+        nonlocal pos, cost
+        route.append(name), wps.append(xyz), acts.append(action), durs.append(duration)
+        cost += math.dist(pos, xyz)
+        pos = xyz
+
+    if robot_kind == "air" and pos[2] < 5.0:
+        # parked on the ground: climb straight up before flying anywhere, so the
+        # drone never sweeps low over the robots parked next to it
+        add("", (pos[0], pos[1], cruise_altitude))
     for loop in range(max(1, task.loops)):
         for s in stops:
             if robot_kind == "air":
-                tgt = s.target if isinstance(s.target, tuple) else _above(graph.xyz(s.target), cruise_altitude)
-                route.append(s.target if isinstance(s.target, str) else "")
-                wps.append(tgt), acts.append(s.action), durs.append(s.duration)
-                cost += math.dist(pos, tgt)
-                pos = tgt
+                if isinstance(s.target, tuple):
+                    add("", s.target, s.action, s.duration)
+                    continue
+                node = graph.xyz(s.target)
+                if s.land:  # fly over at altitude, then descend vertically
+                    add(s.target, _above(node, cruise_altitude))
+                    add(s.target, (node[0], node[1], node[2] + LAND_HEIGHT), s.action, s.duration)
+                else:
+                    add(s.target, _above(node, cruise_altitude), s.action, s.duration)
                 continue
             path, d = graph.route_from(pos, s.target)
             cost += d
@@ -119,6 +137,9 @@ def plan_for(task: Task, graph: SiteGraph, robot_kind: str, start_pos, cruise_al
                 durs.append(s.duration if last else 0.0)
             pos = graph.xyz(s.target)
     return Plan(route, wps, acts, durs, cost)
+
+
+LAND_HEIGHT = 0.35  # drone base height above the ground when "landed"
 
 
 def _above(xyz, alt):

@@ -10,6 +10,13 @@
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>robomining_world</exec_depend>
   <exec_depend>robomining_fleet</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>controller_manager</exec_depend>
+  <exec_depend>go2_description</exec_depend>
+  <exec_depend>g1_description</exec_depend>
+  <exec_depend>a2_description</exec_depend>
   <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

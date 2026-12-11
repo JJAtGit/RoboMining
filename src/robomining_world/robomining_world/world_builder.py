@@ -117,21 +117,39 @@ def _ore_samples(layout: SiteLayout) -> str:
 
 
 def resolve_fleet(fleet_cfg: dict, layout: SiteLayout) -> list[dict]:
-    """Turn fleet.yaml entries into concrete spawn poses + specs."""
+    """Turn fleet.yaml entries into concrete spawn poses + specs.
+
+    Every robot starts in a parking slot of the staging area (its ``home``),
+    which is also where it returns at the end of a mission. Slots named in
+    ``spawn.node`` are honoured; the rest are filled in order.
+    """
+    entries = fleet_cfg["robots"]
+    taken = [r.get("spawn", {}).get("node") for r in entries if r.get("spawn", {}).get("node")]
+    dup = {n for n in taken if taken.count(n) > 1}
+    if dup:
+        raise ValueError(f"two robots share spawn node(s) {sorted(dup)}")
+    free = [n for n in layout.parking if n not in taken]
+    if len(entries) - len(taken) > len(free):
+        raise ValueError(f"{len(entries)} robots but only {len(layout.parking)} parking slots; "
+                         "raise site.parking_slots in mine_params.yaml")
     robots = []
-    for r in fleet_cfg["robots"]:
+    for r in entries:
         rtype = r["type"]
         if rtype not in ROBOT_TYPES:
             raise ValueError(f"robot {r['name']}: unknown type {rtype}")
         spec = ROBOT_TYPES[rtype]
         spawn = r.get("spawn", {})
-        nx, ny, nz = layout.nodes[spawn.get("node", "staging_area")]
+        home = spawn.get("node") or free.pop(0)
+        if home not in layout.nodes:
+            raise ValueError(f"robot {r['name']}: unknown spawn node {home}")
+        nx, ny, nz = layout.nodes[home]
         ox, oy = spawn.get("offset", [0.0, 0.0])[:2]
         alt = spawn.get("altitude", 0.0)
         pose = (nx + ox, ny + oy, nz + spawn_height(rtype) + alt, 0.0, 0.0,
                 math.radians(spawn.get("yaw_deg", 0.0)))
         robots.append({
-            "name": r["name"], "type": rtype, "kind": spec.kind, "pose": [round(v, 3) for v in pose],
+            "name": r["name"], "type": rtype, "kind": spec.kind, "home": home,
+            "pose": [round(v, 3) for v in pose],
             "capabilities": r.get("capabilities", spec.capabilities),
             "max_linear_speed": r.get("max_linear_speed", spec.max_lin),
             "max_angular_speed": r.get("max_angular_speed", spec.max_ang),

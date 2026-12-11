@@ -4,8 +4,9 @@ These are *locomotion proxies*: each model has the real robot's footprint, mass
 and sensor suite (RoboMining.pdf Phase 2 table) but moves with a simple
 Gazebo controller instead of a full legged/flight controller:
 
-* ground robots (Go2, A2, G1, UGV) - hidden 4-wheel skid-steer base driven by
-  ``gz-sim-diff-drive-system`` so they follow real terrain (benches, ramp);
+* ground robots (Go2, A2, G1, UGV) - hidden differential-drive base (two driven
+  wheels + two frictionless casters) driven by ``gz-sim-diff-drive-system`` so
+  they follow real terrain (benches, ramp) and pivot cleanly on the spot;
 * drones (M350, FlyCart 30) - gravity-free body driven by
   ``gz-sim-velocity-control-system``.
 
@@ -55,7 +56,7 @@ ROBOT_TYPES: dict[str, RobotSpec] = {
                     sensors=[("camera", "head_camera", (0.12, 0, 1.15, 0, 0.35, 0)),
                              ("imu", "imu", None)],
                     capabilities=["sample", "manipulate"]),
-    # Custom mining UGV: skid-steer with payload bed
+    # Custom mining UGV with payload bed (diff-drive proxy base)
     "ugv": RobotSpec("ground", (3.2, 1.8, 0.8), 900.0, (0.95, 0.70, 0.05), 3.0, 0.8,
                      wheel_radius=0.45,
                      sensors=[("lidar2d", "lidar", (1.65, 0, 0.55, 0, 0, 0)),
@@ -210,19 +211,21 @@ def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
         return (f'<model name="{name}"><pose>{_pose(pose)}</pose>{base}{ctrl}{odom}</model>',
                 bridges)
 
-    # ground robot: base + 4 hidden wheels, skid-steer
+    # ground robot: differential drive - two driven wheels mid-body plus two
+    # frictionless caster balls front and back, so it pivots cleanly on the spot.
+    # (A 4-wheel skid-steer slid sideways instead of turning in place.)
     r = spec.wheel_radius
     wz = -bz / 2 + r * 0.6  # wheel centre height relative to base centre
     wx, wy = bx * 0.38, by / 2 + 0.06
+    wmass = max(0.5, spec.mass * 0.03)
     wheels, joints = [], []
-    for wn, sx, sy in [("fl", 1, 1), ("fr", 1, -1), ("rl", -1, 1), ("rr", -1, -1)]:
-        link = f"wheel_{wn}"
-        wmass = max(0.5, spec.mass * 0.03)
+    for side, sy in (("left", 1), ("right", -1)):
+        link = f"wheel_{side}"
         wheels.append(
-            f'<link name="{link}"><pose>{sx * wx:.3f} {sy * wy:.3f} {wz:.3f} -1.5708 0 0</pose>'
+            f'<link name="{link}"><pose>0 {sy * wy:.3f} {wz:.3f} -1.5708 0 0</pose>'
             f"{_inertial(wmass, (2 * r, 2 * r, 0.08))}"
             f'<collision name="col"><geometry><cylinder><radius>{r}</radius><length>0.08</length>'
-            f"</cylinder></geometry><surface><friction><ode><mu>1.0</mu><mu2>0.6</mu2></ode>"
+            f"</cylinder></geometry><surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode>"
             f"</friction></surface></collision>"
             f'<visual name="vis"><geometry><cylinder><radius>{r}</radius><length>0.08</length>'
             f"</cylinder></geometry>{_material((0.05, 0.05, 0.05))}"
@@ -230,10 +233,26 @@ def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
         joints.append(
             f'<joint name="{link}_joint" type="revolute"><parent>base_link</parent>'
             f"<child>{link}</child><axis><xyz expressed_in=\"__model__\">0 1 0</xyz></axis></joint>")
-    left = "".join(f"<left_joint>wheel_{w}_joint</left_joint>" for w in ("fl", "rl"))
-    right = "".join(f"<right_joint>wheel_{w}_joint</right_joint>" for w in ("fr", "rr"))
+    # Casters sit slightly above the wheel line (8 deg of pitch before they touch). The
+    # centre of mass is over the axle, so the drive wheels carry the weight and keep
+    # traction where the meshed ramp bends; rigid casters level with the wheels
+    # propped the body up on bends and lifted the wheels off the ground.
+    rc = r * 0.5
+    gap = wx * math.tan(math.radians(8.0))
+    casters = "".join(
+        f'<collision name="caster_{n}"><pose>{sx * wx:.3f} 0 {wz - r + rc + gap:.3f} 0 0 0</pose>'
+        f"<geometry><sphere><radius>{rc:.3f}</radius></sphere></geometry><surface><friction>"
+        f"<ode><mu>0.0</mu><mu2>0.0</mu2></ode></friction></surface></collision>"
+        for n, sx in (("front", 1), ("rear", -1)))
+    if rtype == "ugv":  # keep the look of a 4-wheel truck (visual only)
+        casters += "".join(
+            f'<visual name="wheel_vis_{n}"><pose>{sx * wx:.3f} {sy * wy:.3f} {wz:.3f} -1.5708 0 0</pose>'
+            f"<geometry><cylinder><radius>{r}</radius><length>0.08</length></cylinder></geometry>"
+            f"{_material((0.05, 0.05, 0.05))}</visual>"
+            for n, sx, sy in (("fl", 1, 1), ("fr", 1, -1), ("rl", -1, 1), ("rr", -1, -1)))
     ctrl = (f'<plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">'
-            f"{left}{right}<wheel_separation>{2 * wy:.3f}</wheel_separation>"
+            f"<left_joint>wheel_left_joint</left_joint><right_joint>wheel_right_joint</right_joint>"
+            f"<wheel_separation>{2 * wy:.3f}</wheel_separation>"
             f"<wheel_radius>{r}</wheel_radius><topic>/{name}/cmd_vel</topic>"
             f"<odom_topic>/{name}/wheel_odom</odom_topic>"
             f"<frame_id>{name}/wheel_odom</frame_id><child_frame_id>{name}/base_link</child_frame_id>"
@@ -255,7 +274,7 @@ def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
             f'<collision name="col"><geometry><box><size>{bx} {by} {bz}</size></box></geometry>'
             f"</collision>"
             f'<visual name="vis"><geometry><box><size>{bx} {by} {bz}</size></box></geometry>'
-            f"{_material(spec.color)}</visual>{torso}{bed}{accent}"
+            f"{_material(spec.color)}</visual>{casters}{torso}{bed}{accent}"
             + "".join(sensors_xml) + "</link>")
     return (f'<model name="{name}"><pose>{_pose(pose)}</pose>{base}{"".join(wheels)}'
             f'{"".join(joints)}{ctrl}{odom}</model>', bridges)

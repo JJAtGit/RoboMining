@@ -1,3 +1,4 @@
+import math
 import os
 import xml.etree.ElementTree as ET
 
@@ -31,8 +32,70 @@ def test_generate_outputs(tmp_path):
     assert "/clock" in topics
 
 
-def test_spawn_poses_on_named_nodes(tmp_path):
+def test_fleet_starts_parked_together(tmp_path):
     r = generate(PARAMS, FLEET, str(tmp_path))
-    robots = {x["name"]: x for x in yaml.safe_load(open(r["fleet"]))["robots"]}
-    assert robots["g1_01"]["pose"][2] < -19.0      # spawned on the pit floor
-    assert robots["a2_patrol"]["pose"][2] > 0.0    # spawned on the surface
+    robots = yaml.safe_load(open(r["fleet"]))["robots"]
+    site = yaml.safe_load(open(r["site_map"]))
+    homes = [x["home"] for x in robots]
+    assert len(set(homes)) == len(homes)                 # one slot each
+    assert all(h in site["parking"] for h in homes)
+    xy = [x["pose"][:2] for x in robots]
+    assert max(math.dist(a, b) for a in xy for b in xy) < 20.0
+    assert all(x["pose"][2] > 0.0 for x in robots)       # all on the surface
+
+
+def test_parking_slot_has_single_approach_lane(tmp_path):
+    r = generate(PARAMS, FLEET, str(tmp_path))
+    site = yaml.safe_load(open(r["site_map"]))
+    for slot in site["parking"]:
+        edges = [e for e in site["edges"] if slot in e[:2]]
+        assert len(edges) == 1 and f"{slot}_approach" in edges[0][:2]
+
+
+def test_too_many_robots_for_parking_is_rejected(tmp_path):
+    import pytest
+    from robomining_world.geometry import PitParams
+    from robomining_world.site import SiteLayout, SiteParams
+    from robomining_world.world_builder import resolve_fleet
+    layout = SiteLayout(PitParams(), SiteParams(parking_slots=2)).build()
+    fleet = {"robots": [{"name": f"r{i}", "type": "go2"} for i in range(3)]}
+    with pytest.raises(ValueError, match="parking"):
+        resolve_fleet(fleet, layout)
+    with pytest.raises(ValueError, match="share"):
+        resolve_fleet({"robots": [{"name": "a", "type": "go2", "spawn": {"node": "park_1"}},
+                                  {"name": "b", "type": "go2", "spawn": {"node": "park_1"}}]}, layout)
+
+
+def test_pit_floor_legs_have_flat_corridor(tmp_path):
+    """Every straight leg between pit-floor nodes must stay on flat floor for the full
+    width of the UGV plus margin, clear of the ramp's fill shoulder."""
+    import numpy as np
+    from robomining_world.geometry import PitParams, heightfield
+
+    r = generate(PARAMS, FLEET, str(tmp_path))
+    site = yaml.safe_load(open(r["site_map"]))
+    p = PitParams(**{k: v for k, v in site["pit"].items() if k in PitParams.__dataclass_fields__})
+    xs, ys, Z = heightfield(p)
+    floor_z = site["nodes"]["pit_floor_center"]["xyz"][2]
+
+    def z_at(x, y):
+        i = int(np.clip(np.searchsorted(xs, x) - 1, 0, len(xs) - 2))
+        j = int(np.clip(np.searchsorted(ys, y) - 1, 0, len(ys) - 2))
+        return Z[j:j + 2, i:i + 2].max()
+
+    nodes = site["nodes"]
+    floor = {n for n, v in nodes.items() if v["zone"] == "floor"}
+    toe = np.array(nodes["ramp_bottom"]["xyz"][:2])
+    half = 2.0  # UGV half-width (1.1 m) + margin
+    for a, b, _ in site["edges"]:
+        if a not in floor or b not in floor:
+            continue
+        pa, pb = np.array(nodes[a]["xyz"][:2]), np.array(nodes[b]["xyz"][:2])
+        d = pb - pa
+        n = np.array([-d[1], d[0]]) / np.linalg.norm(d)
+        for t in np.linspace(0, 1, 40):
+            for off in np.linspace(-half, half, 9):
+                x, y = pa + t * d + off * n
+                if np.linalg.norm((x, y) - toe) < 4.0:  # where the ramp meets the floor
+                    continue
+                assert z_at(x, y) <= floor_z + 0.05, f"leg {a}->{b} crosses raised ground at ({x:.1f},{y:.1f})"

@@ -38,7 +38,8 @@ class TaskAllocator(Node):
 
         self.graph = SiteGraph(_load(site_map))
         self.fleet = {r["name"]: r for r in _load(fleet)["robots"]}
-        self.book = TaskBook.from_mission(_load(mission))
+        self.book = TaskBook.from_mission(
+            _load(mission), homes={n: r["home"] for n, r in self.fleet.items() if "home" in r})
         self.robots = {n: RobotInfo(n, r["kind"], r["capabilities"]) for n, r in self.fleet.items()}
         self.last_seen: dict[str, int] = {}
         self.action_clients = {n: ActionClient(self, ExecuteTask, f"/{n}/execute_task") for n in self.fleet}
