@@ -20,6 +20,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from .unitree_skin import skin_visuals
+
 # ------------------------------------------------------------------ specs
 
 @dataclass
@@ -170,19 +172,22 @@ def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
         bridges += b
     bridges += [_bridge(f"/{name}/cmd_vel", "twist", "ROS_TO_GZ"), _bridge(f"/{name}/odom", "odom")]
 
+    # Go2/A2/G1 wear the official Unitree meshes when those packages are imported
+    skin = skin_visuals(rtype, spawn_height(rtype) - 0.05) if spec.kind == "ground" else None
     torso = ""
     if spec.torso:
         tx, ty, tz = spec.torso
         tp = f"0 0 {bz / 2 + tz / 2:.3f} 0 0 0"
         torso = (f'<collision name="torso_col"><pose>{tp}</pose><geometry><box><size>{tx} {ty} {tz}'
-                 f"</size></box></geometry></collision>"
-                 f'<visual name="torso_vis"><pose>{tp}</pose><geometry><box><size>{tx} {ty} {tz}'
-                 f"</size></box></geometry>{_material(spec.color)}</visual>"
-                 f'<visual name="head_vis"><pose>0 0 {bz / 2 + tz + 0.1:.3f} 0 0 0</pose>'
-                 f"<geometry><sphere><radius>0.11</radius></sphere></geometry>"
-                 f"{_material((0.6, 0.6, 0.65))}</visual>")
+                 f"</size></box></geometry></collision>")
+        if not skin:
+            torso += (f'<visual name="torso_vis"><pose>{tp}</pose><geometry><box><size>{tx} {ty} {tz}'
+                      f"</size></box></geometry>{_material(spec.color)}</visual>"
+                      f'<visual name="head_vis"><pose>0 0 {bz / 2 + tz + 0.1:.3f} 0 0 0</pose>'
+                      f"<geometry><sphere><radius>0.11</radius></sphere></geometry>"
+                      f"{_material((0.6, 0.6, 0.65))}</visual>")
     # marker so the robot type is visible in the GUI
-    accent = (f'<visual name="accent"><pose>{bx / 2 - 0.05:.3f} 0 {bz / 2:.3f} 0 0 0</pose>'
+    accent = "" if skin else (f'<visual name="accent"><pose>{bx / 2 - 0.05:.3f} 0 {bz / 2:.3f} 0 0 0</pose>'
               f"<geometry><box><size>0.1 {by * 0.8:.3f} 0.02</size></box></geometry>"
               f"{_material((0.9, 0.1, 0.1))}</visual>")
 
@@ -227,9 +232,11 @@ def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
             f'<collision name="col"><geometry><cylinder><radius>{r}</radius><length>0.08</length>'
             f"</cylinder></geometry><surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode>"
             f"</friction></surface></collision>"
-            f'<visual name="vis"><geometry><cylinder><radius>{r}</radius><length>0.08</length>'
-            f"</cylinder></geometry>{_material((0.05, 0.05, 0.05))}"
-            f"<transparency>{0.0 if rtype == 'ugv' else 0.8}</transparency></visual></link>")
+            + ("" if skin else
+               f'<visual name="vis"><geometry><cylinder><radius>{r}</radius><length>0.08</length>'
+               f"</cylinder></geometry>{_material((0.05, 0.05, 0.05))}"
+               f"<transparency>{0.0 if rtype == 'ugv' else 0.8}</transparency></visual>")
+            + "</link>")
         joints.append(
             f'<joint name="{link}_joint" type="revolute"><parent>base_link</parent>'
             f"<child>{link}</child><axis><xyz expressed_in=\"__model__\">0 1 0</xyz></axis></joint>")
@@ -273,8 +280,9 @@ def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
     base = (f'<link name="base_link">{_inertial(spec.mass * 0.88, spec.body, f"0 0 {-bz / 4:.3f} 0 0 0")}'
             f'<collision name="col"><geometry><box><size>{bx} {by} {bz}</size></box></geometry>'
             f"</collision>"
-            f'<visual name="vis"><geometry><box><size>{bx} {by} {bz}</size></box></geometry>'
-            f"{_material(spec.color)}</visual>{casters}{torso}{bed}{accent}"
+            + (skin or f'<visual name="vis"><geometry><box><size>{bx} {by} {bz}</size></box>'
+                       f"</geometry>{_material(spec.color)}</visual>")
+            + f"{casters}{torso}{bed}{accent}"
             + "".join(sensors_xml) + "</link>")
     return (f'<model name="{name}"><pose>{_pose(pose)}</pose>{base}{"".join(wheels)}'
             f'{"".join(joints)}{ctrl}{odom}</model>', bridges)

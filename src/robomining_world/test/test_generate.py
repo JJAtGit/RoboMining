@@ -99,3 +99,33 @@ def test_pit_floor_legs_have_flat_corridor(tmp_path):
                 if np.linalg.norm((x, y) - toe) < 4.0:  # where the ramp meets the floor
                     continue
                 assert z_at(x, y) <= floor_z + 0.05, f"leg {a}->{b} crosses raised ground at ({x:.1f},{y:.1f})"
+
+
+def test_unitree_robots_wear_official_meshes(tmp_path):
+    """Go2/A2/G1 stand-ins show the imported Unitree meshes at real standing height."""
+    import pytest
+    from robomining_world.robots import spawn_height
+    from robomining_world.unitree_skin import SKINS, find_share
+
+    if any(find_share(pkg) is None for pkg, _, _ in SKINS.values()):
+        pytest.skip("Unitree models not imported (src/unitree/import_unitree_assets.py)")
+    r = generate(PARAMS, FLEET, str(tmp_path))
+    root = ET.parse(r["world"]).getroot()
+    fleet = yaml.safe_load(open(FLEET))["robots"]
+    seen = set()
+    for robot in fleet:
+        if robot["type"] not in SKINS:
+            continue
+        model = next(m for m in root.iter("model") if m.get("name") == robot["name"])
+        base = next(l for l in model.iter("link") if l.get("name") == "base_link")
+        vis = [v for v in base.findall("visual") if v.get("name").startswith("unitree_")]
+        assert len(vis) >= 15, robot["name"]
+        assert not [v for v in base.findall("visual") if v.get("name") in ("vis", "torso_vis", "accent")]
+        for v in vis:
+            uri = v.find("geometry/mesh/uri").text
+            assert uri.startswith("file://") and os.path.isfile(uri[7:])
+        top = max(float(v.find("pose").text.split()[2]) for v in vis) + spawn_height(robot["type"]) - 0.05
+        if robot["type"] == "g1":
+            assert 1.0 < top < 1.4  # G1 is 1.32 m tall; the head mesh origin sits just below
+        seen.add(robot["type"])
+    assert seen == set(SKINS)

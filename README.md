@@ -184,8 +184,13 @@ ros2 action send_goal /joint_trajectory_controller/follow_joint_trajectory contr
 **Walking is not included.** Gazebo provides joint control only, not Unitree's on-board
 locomotion firmware. `joint_effort_controller` is loaded inactive so an external
 controller (an RL policy from unitree_rl_gym / Isaac Lab, MPC, or CHAMP for the
-quadrupeds) can take over the joints. Until then, the mine fleet keeps using the wheeled
-stand-ins described in [Design notes](#design-notes).
+quadrupeds) can take over the joints.
+
+**In the mine**, the Go2, A2 and G1 wear these official meshes. They are posed standing
+at their real height on top of the hidden wheeled bases that drive the mission
+(`robomining_world/unitree_skin.py`). The legs do not animate until a locomotion
+controller replaces the wheeled bases. If the models have not been imported, the robots
+fall back to box visuals.
 
 ## Demo mission
 
@@ -223,9 +228,9 @@ python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/unitre
 
 * **Robot proxies.** Each robot has its real footprint, mass and sensors, but moves on a hidden
   differential-drive base with caster balls (ground), which pivots cleanly on the spot, or a
-  velocity-controlled body (air). The official Unitree models are
-  already packaged (see above), but they need a locomotion controller before they can
-  replace the stand-ins (milestone M3). Any model that provides the same topics works with the
+  velocity-controlled body (air). The Go2, A2 and G1 stand-ins
+  are drawn with the official Unitree meshes (see above); the real articulated models
+  replace them once a locomotion controller drives them (milestone M3). Any model that provides the same topics works with the
   fleet code unchanged.
 * **Isaac Sim path.** Geometry, site graph, routing, allocation and control have no ROS or
   Gazebo dependencies, so only the world exporter and robot models need porting.

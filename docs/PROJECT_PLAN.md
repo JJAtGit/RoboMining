@@ -101,7 +101,7 @@ mission to `MISSION COMPLETE` with every robot moving on real terrain.
 |---|------|--------|
 | 3.1 | Import the official Unitree `go2/a2/g1` descriptions from unitree_ros (pinned commit) as ROS 2 `ament_cmake` packages; `gz_ros2_control` with effort interfaces, JTC (PD) + inactive effort controller, IMU, stand pose; `unitree_gz.launch.py` | ✅ all three stand and follow trajectories in Gazebo (G1 on the fixed rig) |
 | 3.2 | Locomotion: CHAMP for the quadrupeds, or an RL policy (unitree_rl_gym / Isaac Lab) on `joint_effort_controller`; or unitree_mujoco for SDK2 `rt/lowcmd` testing | ⬜ |
-| 3.3 | Swap the stand-ins in the mine for the real models once they walk; keep the topic contract (`/<name>/cmd_vel`, `/<name>/odom`) | ⬜ |
+| 3.3 | Swap the stand-ins in the mine for the real models once they walk; keep the topic contract (`/<name>/cmd_vel`, `/<name>/odom`) | 🟡 stand-ins already wear the official meshes (static stand pose) |
 * PX4/ArduPilot SITL or a multicopter motor model for the M350 / FlyCart.
 * Nav2 per robot (costmaps from LiDAR) to replace straight-line waypoint following.
 * Validate the 45° slope and grasping limits conservatively (sim-to-real gap, per the brief).
