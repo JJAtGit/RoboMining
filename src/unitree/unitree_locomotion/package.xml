@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>unitree_locomotion</name>
+  <version>0.1.0</version>
+  <description>Model-based walking for the Unitree Go2, A2 (trot) and G1 (ZMP preview control) in Gazebo: cmd_vel in, joint targets to joint_trajectory_controller out.</description>
+  <maintainer email="dev@robomining.local">RoboMining</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>trajectory_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>go2_description</exec_depend>
+  <exec_depend>a2_description</exec_depend>
+  <exec_depend>g1_description</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

@@ -1,17 +1,19 @@
 """Spawn one official Unitree model (G1, A2 or Go2) in Gazebo Harmonic with ros2_control.
 
-    ros2 launch robomining_bringup unitree_gz.launch.py robot:=go2 [fixed:=false] [gui:=true]
+    ros2 launch robomining_bringup unitree_gz.launch.py robot:=go2 [walk:=true] [gui:=true]
 
 robot      go2 | a2 | g1           (models from src/unitree/<robot>_description)
+walk       start the walking controller (unitree_locomotion): drive the robot with
+           geometry_msgs/Twist on <namespace>/cmd_vel
 fixed      true bolts the base to the world 0.25 m above its standing height: a test
-           rig for joint control without balance (the G1 cannot stand unaided)
+           rig for joint control without balance (no walking)
 gui        start the Gazebo GUI
 namespace  ROS namespace for the robot's nodes and controllers ("" = global)
 
 The robot spawns in its stand pose (config/<robot>_stand_pose.yaml) and
-joint_trajectory_controller holds it with PD torque control. Gazebo provides only joint
-control: walking needs an external locomotion controller on
-joint_effort_controller (loaded inactive; see the controllers YAML).
+joint_trajectory_controller holds it with PD torque control. With walk:=true the walker
+streams joint set-points to that controller: a trot for the Go2 and A2, ZMP preview
+walking for the G1.
 """
 import os
 import sys
@@ -71,6 +73,9 @@ def _setup(context, *args, **kwargs):
 
     controllers = [spawner("joint_state_broadcaster"), spawner("joint_trajectory_controller"),
                    spawner("joint_effort_controller", "--inactive")]
+    if lc("walk").lower() == "true" and not fixed:
+        controllers.append(Node(package="unitree_locomotion", executable="walker", namespace=ns,
+                                output="screen", parameters=[{"robot": robot, "use_sim_time": True}]))
     return [
         server, gui, rsp, bridge, spawn,
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=controllers)),
@@ -82,6 +87,8 @@ def generate_launch_description():
     bringup = get_package_share_directory("robomining_bringup")
     return LaunchDescription([
         DeclareLaunchArgument("robot", default_value="go2", choices=list(ROBOTS)),
+        DeclareLaunchArgument("walk", default_value="true",
+                              description="start the walking controller (cmd_vel)"),
         DeclareLaunchArgument("fixed", default_value="false",
                               description="bolt the base to the world (test rig)"),
         DeclareLaunchArgument("gui", default_value="true", description="start the Gazebo GUI"),

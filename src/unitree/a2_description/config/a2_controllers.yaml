@@ -26,6 +26,11 @@
     command_interfaces: [effort]
     state_interfaces: [position, velocity]
     allow_partial_joints_goal: true
+    # the walker streams set-points that are still moving
+    allow_nonzero_velocity_at_trajectory_end: true
+    # start each new set-point from the last desired state, not the measured one, so
+    # streaming does not soften the PD loop
+    interpolate_from_desired_state: true
     open_loop_control: false
     joints:
       - FL_hip_joint

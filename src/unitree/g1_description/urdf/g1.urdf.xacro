@@ -21,6 +21,30 @@
   <xacro:property name="stand" value="${xacro.load_yaml('$(find g1_description)/config/g1_stand_pose.yaml')}"/>
   <xacro:g1_ros2_control pose="${stand['joints']}"/>
 
+  <!-- Flat soles. Upstream gives each foot four 5 mm contact spheres; in Gazebo's DART
+       those point contacts grip poorly against yaw and chatter in single support, which
+       tripped the walker. The box is the footprint of the official foot mesh
+       (x -0.066..0.142, y +-0.038) with its underside where the spheres touch the ground
+       (z -0.035). Fixed joints are merged into ankle_roll_link when Gazebo loads it. -->
+  <xacro:macro name="sole" params="side">
+    <link name="${side}_sole_link">
+      <inertial>
+        <mass value="0.001"/>
+        <inertia ixx="1e-7" iyy="1e-7" izz="1e-7" ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+      <collision>
+        <origin xyz="0.038 0 -0.03" rpy="0 0 0"/>
+        <geometry><box size="0.208 0.076 0.01"/></geometry>
+      </collision>
+    </link>
+    <joint name="${side}_sole_joint" type="fixed">
+      <parent link="${side}_ankle_roll_link"/>
+      <child link="${side}_sole_link"/>
+    </joint>
+  </xacro:macro>
+  <xacro:sole side="left"/>
+  <xacro:sole side="right"/>
+
   <xacro:if value="$(arg fixed)">
     <link name="world"/>
     <joint name="world_to_pelvis" type="fixed">

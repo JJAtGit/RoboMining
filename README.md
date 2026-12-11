@@ -164,10 +164,10 @@ ros2 launch robomining_bringup unitree_gz.launch.py robot:=go2
 ```
 
 `robot:=a2` and `robot:=g1` work the same way. Add `fixed:=true` to bolt the base to the world
-as a test rig. The G1 needs this: it cannot balance on its own.
+as a test rig (no walking).
 
 `joint_trajectory_controller` holds the stand pose with PD torque control. Measured in a
-headless run:
+headless run (before the walking gains below):
 
 | Robot | Base height standing | Joint error holding the pose | Trajectory (crouch / knees + arms) |
 |---|---|---|---|
@@ -181,15 +181,39 @@ To move the joints:
 ros2 action send_goal /joint_trajectory_controller/follow_joint_trajectory control_msgs/action/FollowJointTrajectory "{trajectory: {joint_names: [FL_thigh_joint, FR_thigh_joint], points: [{positions: [1.2, 1.2], time_from_start: {sec: 1}}]}}"
 ```
 
-**Walking is not included.** Gazebo provides joint control only, not Unitree's on-board
-locomotion firmware. `joint_effort_controller` is loaded inactive so an external
-controller (an RL policy from unitree_rl_gym / Isaac Lab, MPC, or CHAMP for the
-quadrupeds) can take over the joints.
+### Walking
+
+The launch file starts a walking controller (`src/unitree/unitree_locomotion`, `walk:=true`
+by default). Drive the robot with `geometry_msgs/Twist` on `cmd_vel`:
+
+```bash
+ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.3}, angular: {z: 0.3}}"
+```
+
+It is model-based (numpy only) and streams joint set-points to `joint_trajectory_controller`:
+
+* **Go2, A2**: trot with Raibert foot placement, leg odometry with a speed integral, and
+  IMU levelling.
+* **G1**: ZMP preview control (Kajita) on a linear inverted pendulum, an online footstep
+  planner, 6-DoF leg IK, load compensation (pre-bends each stance joint by τ/kp), and
+  feedback from the CoM measured through the IMU and joint encoders.
+
+Measured in headless Gazebo runs:
+
+| Robot | Forward | Other | Notes |
+|---|---|---|---|
+| Go2 | 0.42 m/s at 0.4, 0.80 at 0.8 | back 0.3, sideways 0.3, arcs, turns 0.6 rad/s | 30 s mixed sequence, no falls |
+| A2 | 0.41 m/s at 0.4, 0.83 at 0.8 | back, sideways, arcs, turns | 30 s mixed sequence, no falls |
+| G1 | 0.15 and 0.19 m/s (capped at 0.2) | turns ≤ 0.4 rad/s, arcs, backward 0.1 | 30 s straight walks: 3/3 at 0.15 m/s, 3/3 at 0.2 m/s |
+
+The G1 has limits. It is slow, and it does not side-step (`max_vy` is 0); sideways steps
+still made it fall. Long mixed sequences can occasionally topple it. Every gait parameter is
+a ROS parameter (`gait.<name>`; see `TrotParams` / `BipedParams`).
 
 **In the mine**, the Go2, A2 and G1 wear these official meshes. They are posed standing
 at their real height on top of the hidden wheeled bases that drive the mission
-(`robomining_world/unitree_skin.py`). The legs do not animate until a locomotion
-controller replaces the wheeled bases. If the models have not been imported, the robots
+(`robomining_world/unitree_skin.py`). The walking controller runs on the standalone models
+above; swapping it into the mine for the wheeled bases is the next step. If the models have not been imported, the robots
 fall back to box visuals.
 
 ## Demo mission
@@ -221,7 +245,7 @@ shortest route. Dependencies, priorities and one retry are handled automatically
 ## Tests
 
 ```bash
-python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/unitree/test
+python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/unitree/test src/unitree/unitree_locomotion/test
 ```
 
 ## Design notes
