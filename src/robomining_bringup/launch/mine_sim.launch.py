@@ -2,6 +2,12 @@
 
 ros2 launch robomining_bringup mine_sim.launch.py [gui:=false] [fleet:=...] [mission:=...]
                                                   [mine_params:=...] [run_mission:=true]
+                                                  [legged:=true] [gait:=policy|model]
+
+legged  true: the Go2, A2 and G1 are the real Unitree models and walk (see legged.py);
+        false: they are wheeled stand-ins wearing the Unitree meshes
+gait    walking controller for legged robots: policy (trained RL policy, falls back to
+        model when none is installed) or model (model-based trot / ZMP walker)
 """
 import os
 import sys
@@ -21,14 +27,22 @@ from robomining_world.generate import generate
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from gz_env import clean_gz_env  # noqa: E402
+from legged import has_policy, robot_actions  # noqa: E402
 
 
 def _setup(context, *args, **kwargs):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
     out_dir = os.path.expanduser(lc("out_dir"))
-    res = generate(lc("mine_params"), lc("fleet"), out_dir, lc("world_name"))
+    legged = lc("legged").lower() == "true"
+    with open(lc("fleet")) as f:
+        types = {r["type"] for r in yaml.safe_load(f)["robots"]} & {"go2", "a2", "g1"}
+    # the policies' PD gains are stable at 2 ms physics steps, the model-based walker needs 1 ms
+    step = 0.002 if lc("gait") == "policy" and all(has_policy(t) for t in types) else None
+    res = generate(lc("mine_params"), lc("fleet"), out_dir, lc("world_name"), legged, step)
     with open(res["fleet"]) as f:
         robots = yaml.safe_load(f)["robots"]
+    with open(res["legged_sensors"]) as f:
+        legged_sensors = yaml.safe_load(f) or {}
 
     env = clean_gz_env()
     server_args = ["-s", "-r", res["world"]]
@@ -44,6 +58,9 @@ def _setup(context, *args, **kwargs):
         Node(package="ros_gz_bridge", executable="parameter_bridge", name="gz_bridge", output="screen",
              parameters=[{"config_file": res["bridge"], "use_sim_time": True}]),
     ]
+    for r in robots:
+        if r.get("legged"):
+            actions += robot_actions(r, lc("world_name"), lc("gait"), legged_sensors.get(r["name"], ""))
     agents = [
         Node(package="robomining_fleet", executable="robot_agent", namespace=r["name"],
              name="robot_agent", output="screen",
@@ -78,6 +95,10 @@ def generate_launch_description():
         DeclareLaunchArgument("fleet", default_value=os.path.join(bringup, "config", "fleet.yaml")),
         DeclareLaunchArgument("mission", default_value=os.path.join(bringup, "config", "mission_demo.yaml")),
         DeclareLaunchArgument("world_name", default_value="open_pit_mine"),
+        DeclareLaunchArgument("legged", default_value="true",
+                              description="Go2/A2/G1 as walking Unitree models (false: wheeled stand-ins)"),
+        DeclareLaunchArgument("gait", default_value="policy", choices=["policy", "model"],
+                              description="walking controller: trained RL policy or model-based"),
         DeclareLaunchArgument("out_dir", default_value="~/.cache/robomining/open_pit"),
         # ROS Jazzy's vendored `gz` only knows its own subcommands; point it at the
         # system Gazebo Harmonic install so `gz sim` is found.

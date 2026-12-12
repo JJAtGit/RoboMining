@@ -129,14 +129,40 @@ def plan_for(task: Task, graph: SiteGraph, robot_kind: str, start_pos, cruise_al
             # skip a leading node we are already standing on
             if len(path) > 1 and math.dist(pos, graph.xyz(path[0])) < 2.0:
                 path = path[1:]
+            pts = keep_right(graph, path, pos)
             for i, n in enumerate(path):
                 last = i == len(path) - 1
                 route.append(n)
-                wps.append(graph.xyz(n))
+                wps.append(pts[i])
                 acts.append(s.action if last else "")
                 durs.append(s.duration if last else 0.0)
             pos = graph.xyz(s.target)
     return Plan(route, wps, acts, durs, cost)
+
+
+def keep_right(graph: SiteGraph, path: list[str], start) -> list[tuple]:
+    """Waypoints for a ground route, shifted to the right-hand lane on the haul ramp.
+
+    Robots going up and down the ramp would otherwise meet head-on on its centreline (a hauler
+    at 3 m/s knocked a walking G1 over). Ramp nodes move ``graph.ramp_lane_offset`` to the right
+    of the direction of travel; the final node of a route stays exact.
+    """
+    xyz = [graph.xyz(n) for n in path]
+    off = graph.ramp_lane_offset
+    out = []
+    for i, (n, p) in enumerate(zip(path, xyz)):
+        if off <= 0 or graph.zones.get(n) != "ramp" or i == len(path) - 1:
+            out.append(p)
+            continue
+        a = xyz[i - 1] if i > 0 else start
+        b = xyz[i + 1]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        norm = math.hypot(dx, dy)
+        if norm < 1e-6:
+            out.append(p)
+            continue
+        out.append((p[0] + off * dy / norm, p[1] - off * dx / norm, p[2]))
+    return out
 
 
 LAND_HEIGHT = 0.35  # drone base height above the ground when "landed"

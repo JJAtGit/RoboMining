@@ -12,8 +12,11 @@ Gazebo controller instead of a full legged/flight controller:
 
 Every robot publishes world-frame odometry and uses the ROS namespace == model
 name convention: all Gazebo topics are ``/<name>/...`` and bridged 1:1.
-Swap a proxy for the real URDF later without touching the fleet logic as long
-as the same topics are provided.
+
+In *legged* mode (the default of mine_sim.launch.py) the Go2, A2 and G1 are not proxies:
+they are left out of the world and spawned at launch from their Unitree URDFs
+(src/unitree/<type>_description), with ros2_control and a walking controller that turns
+the same ``cmd_vel`` into steps. ``legged_sensors`` gives them the proxy's sensor suite.
 """
 from __future__ import annotations
 
@@ -77,6 +80,33 @@ ROBOT_TYPES: dict[str, RobotSpec] = {
                                     ("imu", "imu", None)],
                            capabilities=["air_transport"]),
 }
+
+# legged robots: real Unitree models, walking (see module docstring)
+LEGGED_TYPES = ("go2", "a2", "g1")
+# speed caps when walking (m/s, rad/s): the policies were trained up to 1 m/s and 1 rad/s
+LEGGED_SPEED = {"go2": (1.0, 1.0), "a2": (0.8, 0.8), "g1": (0.6, 0.6)}
+# link the proxy's sensors attach to; poses are kept except where listed below
+LEGGED_SENSOR_LINK = {"go2": "base", "a2": "base_link", "g1": "torso_link"}
+LEGGED_SENSOR_POSES = {
+    # G1: head camera ~1.2 m above the ground, i.e. 0.4 m above the torso_link origin
+    ("g1", "head_camera"): (0.08, 0.0, 0.40, 0.0, 0.35, 0.0),
+}
+
+
+def legged_sensors(name: str, rtype: str) -> tuple[str, list]:
+    """URDF ``<gazebo reference>`` blocks with the proxy's sensors (minus the IMU, which
+    the Unitree xacro provides) and their bridges, plus the odometry and IMU bridges."""
+    link = LEGGED_SENSOR_LINK[rtype]
+    xml, bridges = [], [_bridge(f"/{name}/odom", "odom"), _bridge(f"/{name}/imu", "imu")]
+    for kind, sname, spose in ROBOT_TYPES[rtype].sensors:
+        if kind == "imu":
+            continue
+        spose = LEGGED_SENSOR_POSES.get((rtype, sname), spose or (0, 0, 0, 0, 0, 0))
+        x, b = _sensor(name, name, kind, sname, spose)
+        xml.append(x)
+        bridges += b
+    return f'<gazebo reference="{link}">{"".join(xml)}</gazebo>', bridges
+
 
 # --------------------------------------------------------------- bridging
 ROS = {

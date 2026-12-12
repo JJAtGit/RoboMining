@@ -1,6 +1,7 @@
 import math
+import pytest
 
-from robomining_fleet.control import air_cmd, ground_cmd, wrap, yaw_from_quat
+from robomining_fleet.control import air_cmd, following_speed, ground_cmd, wrap, yaw_from_quat
 
 
 def test_ground_turns_in_place_when_facing_away():
@@ -22,3 +23,14 @@ def test_air_body_frame_conversion():
 def test_yaw_and_wrap():
     assert yaw_from_quat(0, 0, math.sin(0.5), math.cos(0.5)) == __import__("pytest").approx(1.0)
     assert wrap(3 * math.pi) == __import__("pytest").approx(math.pi)
+
+
+def test_following_speed_keeps_a_gap():
+    pose = (0.0, 0.0, 0.0)  # facing +x
+    assert following_speed(pose, [], 3.0) == 3.0
+    assert following_speed(pose, [(20.0, 0.0)], 3.0) == 3.0           # far ahead
+    assert following_speed(pose, [(7.0, 0.5)], 3.0) == pytest.approx(1.5)  # half way into the gap
+    assert following_speed(pose, [(3.0, 0.0)], 3.0) == 0.0            # too close: stop
+    assert following_speed(pose, [(-3.0, 0.0)], 3.0) == 3.0           # behind
+    assert following_speed(pose, [(5.0, 5.0)], 3.0) == 3.0            # the other ramp lane
+    assert following_speed(pose, [(5.0, 0.0)], -0.5) == -0.5          # reversing is not capped

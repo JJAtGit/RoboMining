@@ -2,7 +2,8 @@
 
 * subscribes  odom                       (world-frame nav_msgs/Odometry)
 * publishes   cmd_vel                    (geometry_msgs/Twist)
-* publishes   /fleet/status              (RobotStatus heartbeat, 1 Hz)
+* publishes   /fleet/status              (RobotStatus heartbeat, 5 Hz)
+* subscribes  /fleet/status              (the others: ground robots keep their distance)
 * serves      execute_task               (ExecuteTask action: follow waypoints, perform actions)
 
 Waypoint actions (collect_sample, inspect, load, dump, ...) are timed dwells for
@@ -26,7 +27,7 @@ from rclpy.node import Node
 from robomining_interfaces.action import ExecuteTask
 from robomining_interfaces.msg import RobotStatus
 
-from .control import air_cmd, ground_cmd, yaw_from_quat
+from .control import air_cmd, following_speed, ground_cmd, yaw_from_quat
 
 
 class RobotAgent(Node):
@@ -50,7 +51,9 @@ class RobotAgent(Node):
         self.cmd_pub = self.create_publisher(Twist, "cmd_vel", 10)
         self.status_pub = self.create_publisher(RobotStatus, "/fleet/status", 10)
         self.create_subscription(Odometry, "odom", self._on_odom, 10, callback_group=cb)
-        self.create_timer(1.0, self._publish_status, callback_group=cb)
+        self.others: dict[str, tuple] = {}  # robot_id -> (x, y, monotonic time) of moving ground robots
+        self.create_subscription(RobotStatus, "/fleet/status", self._on_status, 50, callback_group=cb)
+        self.create_timer(0.2, self._publish_status, callback_group=cb)
         self._server = ActionServer(
             self, ExecuteTask, "execute_task", execute_callback=self._execute,
             goal_callback=self._on_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
@@ -61,6 +64,21 @@ class RobotAgent(Node):
     def _on_odom(self, msg: Odometry):
         with self._lock:
             self.odom = msg
+
+    def _on_status(self, msg: RobotStatus):
+        """Track the other busy ground robots (parked, idle ones are not in the traffic)."""
+        if msg.robot_id == self.robot_id:
+            return
+        with self._lock:
+            if msg.kind == "ground" and msg.state == "BUSY":
+                self.others[msg.robot_id] = (msg.pose.position.x, msg.pose.position.y, time.monotonic())
+            else:
+                self.others.pop(msg.robot_id, None)
+
+    def _traffic(self):
+        now = time.monotonic()
+        with self._lock:
+            return [(x, y) for x, y, t in self.others.values() if now - t < 2.0]
 
     def _on_goal(self, goal):
         if self.state == "BUSY":
@@ -171,6 +189,8 @@ class RobotAgent(Node):
                 cmd.linear.x, cmd.linear.y, cmd.linear.z, cmd.angular.z = vx, vy, vz, wz
             else:
                 v, w, dist = ground_cmd((x, y, yaw), wp, self.max_lin, self.max_ang)
+                # keep a gap to the robot ahead (a hauler caught up a walking G1 on the ramp)
+                v = following_speed((x, y, yaw), self._traffic(), v)
                 cmd.linear.x, cmd.angular.z = v, w
             if dist < tol:
                 if self.kind == "air":

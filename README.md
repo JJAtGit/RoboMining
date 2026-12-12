@@ -47,6 +47,8 @@ src/
   unitree/                 official Unitree Go2 / A2 / G1 models adapted for ROS 2 + gz_ros2_control
     import_unitree_assets.py   fetches the upstream URDFs + meshes (pinned commit)
     {go2,a2,g1}_description/   ament_cmake packages: xacro wrapper, ros2_control, controllers
+    unitree_locomotion/        walking: RL policy node (policies/*.npz) and model-based gaits
+isaac/                     Isaac Lab training of the walking policies (Go2, A2, G1)
 docs/
   PROJECT_PLAN.md          understanding of the brief, architecture, milestones
 ```
@@ -104,8 +106,9 @@ World and robots only, so you can drive the robots yourself:
 ros2 launch robomining_bringup mine_sim.launch.py run_mission:=false
 ```
 
-Launch arguments: `gui`, `run_mission`, `mine_params`, `fleet`, `mission`, `world_name` and
-`out_dir`. Generated files go to `~/.cache/robomining/open_pit` by default.
+Launch arguments: `gui`, `run_mission`, `mine_params`, `fleet`, `mission`, `world_name`,
+`out_dir`, `legged` (walking Unitree models, default `true`) and `gait` (`policy` or `model`).
+Generated files go to `~/.cache/robomining/open_pit` by default.
 
 Generate the world without launching:
 
@@ -183,38 +186,51 @@ ros2 action send_goal /joint_trajectory_controller/follow_joint_trajectory contr
 
 ### Walking
 
-The launch file starts a walking controller (`src/unitree/unitree_locomotion`, `walk:=true`
-by default). Drive the robot with `geometry_msgs/Twist` on `cmd_vel`:
+Each robot walks on a neural-network policy trained in Isaac Lab (`isaac/`; see
+[`isaac/README.md`](isaac/README.md) for training). The network is exported to numpy, so the
+ROS side needs no PyTorch. The `policy` node (`src/unitree/unitree_locomotion`) runs it at
+50 Hz on the IMU, the base velocity and the joint states, and streams joint targets to
+`joint_trajectory_controller`. The controller's PD gains match the ones used in training.
+Drive the robot with `geometry_msgs/Twist` on `cmd_vel`:
 
 ```bash
-ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.3}, angular: {z: 0.3}}"
+ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.5}, angular: {z: 0.5}}"
 ```
 
-It is model-based (numpy only) and streams joint set-points to `joint_trajectory_controller`:
+Commands are slew-limited (1 m/s², 2 rad/s²) and dropped to zero after 0.5 s without a message.
 
-* **Go2, A2**: trot with Raibert foot placement, leg odometry with a speed integral, and
-  IMU levelling.
-* **G1**: ZMP preview control (Kajita) on a linear inverted pendulum, an online footstep
-  planner, 6-DoF leg IK, load compensation (pre-bends each stance joint by τ/kp), and
-  feedback from the CoM measured through the IMU and joint encoders.
+**Gantry start.** Between spawning and its controllers becoming active a robot's joints are not
+driven. A quadruped just sits down, but the G1 topples, and under load that window lasts seconds.
+So each walking robot spawns hanging on a static anchor (Gazebo's DetachableJoint). The policy
+node lets go (`/<name>/gantry/detach`) once it has driven the joints into the default pose for
+1 s; the robot then drops 3 cm and walks. The node also warns when policy steps arrive late in sim
+time: the policies run at a fixed 50 Hz, and a CPU-starved node can trip the G1.
+The base velocity comes from Gazebo's odometry plugin, which gives the true value; a real robot
+would need a state estimator.
 
-Measured in headless Gazebo runs:
+**In the mine** (`legged:=true`, the default), the full mission runs to *MISSION COMPLETE,
+13/13 tasks* with the G1, A2 and Go2 walking alongside the drone and the wheeled hauler: the G1
+walks down the ramp for both ore samples and back up to park, never tilting more than 5°.
 
-| Robot | Forward | Other | Notes |
-|---|---|---|---|
-| Go2 | 0.42 m/s at 0.4, 0.80 at 0.8 | back 0.3, sideways 0.3, arcs, turns 0.6 rad/s | 30 s mixed sequence, no falls |
-| A2 | 0.41 m/s at 0.4, 0.83 at 0.8 | back, sideways, arcs, turns | 30 s mixed sequence, no falls |
-| G1 | 0.15 and 0.19 m/s (capped at 0.2) | turns ≤ 0.4 rad/s, arcs, backward 0.1 | 30 s straight walks: 3/3 at 0.15 m/s, 3/3 at 0.2 m/s |
+Measured in headless Gazebo runs (command → measured):
 
-The G1 has limits. It is slow, and it does not side-step (`max_vy` is 0); sideways steps
-still made it fall. Long mixed sequences can occasionally topple it. Every gait parameter is
-a ROS parameter (`gait.<name>`; see `TrotParams` / `BipedParams`).
+| Robot | Forward | Backward | Sideways | Turn on the spot | Arc | Runs |
+|---|---|---|---|---|---|---|
+| Go2 | 0.5 → 0.50, 1.0 → 1.02 m/s | −0.5 → −0.49 | 0.4 → 0.39 | 0.8 → 0.72 rad/s | 0.6 m/s + 0.5 rad/s → 0.61 / 0.51 | no falls, tilt < 5° |
+| A2 | 0.5 → 0.49, 1.0 → 1.00 m/s | −0.5 → −0.51 | 0.4 → 0.38 | ±0.8 → 0.72 to 0.81 rad/s | 0.6 + 0.5 → 0.60 / 0.47 | 3/3 full sequences, no falls |
+| G1 | 0.3 → 0.32, 0.6 → 0.61 m/s | −0.3 → −0.27 to −0.29 | 0.2 → 0.15 | ±0.6 → 0.58 to 0.71 rad/s | 0.4 + 0.4 → 0.42 / 0.40 | 2/2 full sequences, no falls, tilt < 7° |
 
-**In the mine**, the Go2, A2 and G1 wear these official meshes. They are posed standing
-at their real height on top of the hidden wheeled bases that drive the mission
-(`robomining_world/unitree_skin.py`). The walking controller runs on the standalone models
-above; swapping it into the mine for the wheeled bases is the next step. If the models have not been imported, the robots
-fall back to box visuals.
+The A2's feet use friction 0.7 in Gazebo, inside the range it was trained on. At Gazebo's
+default of 1.0 it stumbled when turning on the spot.
+
+The earlier model-based controllers are still there as `gait:=model` (numpy only): a trot with
+Raibert foot placement for the Go2 and A2, and ZMP preview walking for the G1 (≤ 0.2 m/s).
+
+**In the mine**, the Go2, A2 and G1 are the real articulated models walking on these policies
+(`legged:=true`, the default), in place of the old wheeled stand-ins. The fleet agents drive them
+through the same `/<name>/cmd_vel` and `/<name>/odom` topics. `legged:=false` brings back the
+wheeled stand-ins with the official meshes on top (`robomining_world/unitree_skin.py`), which is
+lighter on the CPU. The physics step is 2 ms with the policies and 1 ms with `gait:=model`.
 
 ## Demo mission
 
@@ -232,6 +248,13 @@ moving robots never pass between parked ones. Slots are set in
 3. **inspect_plant**: crusher feed, conveyor and leach pad with a dwell at each point.
 4. **sample_1 / sample_2**: the G1 walks to an ore sample, collects it and places it at the pit-floor drop zone.
 5. **haul_1 / haul_2**: each depends on its sample. The UGV drives down the ramp, loads, climbs back out and dumps on the ROM pad.
+
+**Ramp traffic keeps right.** Ground robots on the two-way haul ramp drive a quarter of the
+ramp width (2.5 m) right of its centreline, so traffic going up and coming down never meets
+head-on. Moving ground robots also keep their distance: each agent follows the others' poses on
+`/fleet/status` (5 Hz) and slows down, stopping if it has to, when a busy ground robot is less than
+10 m ahead in its lane. Before these rules the 3 m/s hauler knocked the walking G1 over, once
+head-on and once from behind.
 
 The allocator assigns each ready task to the idle robot with the right capability and the
 shortest route. Dependencies, priorities and one retry are handled automatically.

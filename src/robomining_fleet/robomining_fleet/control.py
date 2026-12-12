@@ -27,6 +27,27 @@ def ground_cmd(pose, target, max_lin, max_ang, slow_radius=4.0):
     return v, w, dist
 
 
+def following_speed(pose, others, v: float, stop_gap: float = 4.0, slow_gap: float = 10.0,
+                    half_lane: float = 2.5) -> float:
+    """Cap forward speed ``v`` so a ground robot never runs into another one in its lane.
+
+    pose = (x, y, yaw); others = [(x, y), ...] of the other moving ground robots. A robot
+    counts when it is ahead and within ``half_lane`` to either side; the speed falls
+    linearly from ``v`` at ``slow_gap`` to 0 at ``stop_gap``. Keep-right ramp lanes are
+    2 x 2.5 m apart, so oncoming traffic in the other lane is ignored.
+    """
+    x, y, yaw = pose
+    c, s = math.cos(yaw), math.sin(yaw)
+    scale = 1.0
+    for ox, oy in others:
+        dx, dy = ox - x, oy - y
+        ahead, side = c * dx + s * dy, -s * dx + c * dy
+        if ahead <= 0.0 or abs(side) >= half_lane:
+            continue
+        scale = min(scale, max(0.0, (ahead - stop_gap) / (slow_gap - stop_gap)))
+    return v * scale if v > 0 else v
+
+
 def air_cmd(pose3, yaw, target, max_lin, max_ang, slow_radius=6.0):
     """Holonomic 3D go-to for a velocity-controlled drone.
     Returns body-frame (vx, vy, vz, wz, 3d_distance)."""

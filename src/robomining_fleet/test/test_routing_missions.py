@@ -70,3 +70,23 @@ def test_ground_robot_parks_through_its_approach_lane(site_map):
     t = Task.from_dict({"id": "h", "type": "goto", "params": {"node": "park_3"}})
     plan = plan_for(t, g, "ground", g.xyz("rom_dump"))
     assert plan.route[-2:] == ["park_3_approach", "park_3"]
+
+
+def test_ramp_traffic_keeps_right(site_map):
+    """Going down and coming up the ramp use opposite lanes, half the ramp width apart."""
+    g = SiteGraph(site_map)
+    down = plan_for(Task.from_dict({"id": "d", "type": "goto", "params": {"node": "ramp_bottom"}}),
+                    g, "ground", g.xyz("ramp_top"))
+    up = plan_for(Task.from_dict({"id": "u", "type": "goto", "params": {"node": "ramp_top"}}),
+                  g, "ground", g.xyz("ramp_bottom"))
+    down_at = dict(zip(down.route, down.waypoints))
+    up_at = dict(zip(up.route, up.waypoints))
+    width = site_map["pit"]["ramp_width"]
+    shared = [n for n in down_at if n in up_at and g.zones[n] == "ramp" and n != "ramp_top"]
+    assert len(shared) > 10
+    for n in shared:
+        centre = g.xyz(n)
+        assert math.dist(down_at[n][:2], centre[:2]) == pytest.approx(width / 4, abs=1e-6)
+        assert math.dist(down_at[n][:2], up_at[n][:2]) > 0.45 * width
+    # the end of a route is exact
+    assert down.waypoints[-1] == g.xyz("ramp_bottom")

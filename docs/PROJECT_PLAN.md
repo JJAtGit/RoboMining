@@ -100,8 +100,8 @@ mission to `MISSION COMPLETE` with every robot moving on real terrain.
 | # | Item | Status |
 |---|------|--------|
 | 3.1 | Import the official Unitree `go2/a2/g1` descriptions from unitree_ros (pinned commit) as ROS 2 `ament_cmake` packages; `gz_ros2_control` with effort interfaces, JTC (PD) + inactive effort controller, IMU, stand pose; `unitree_gz.launch.py` | ✅ all three stand and follow trajectories in Gazebo (G1 on the fixed rig) |
-| 3.2 | Locomotion: `unitree_locomotion` walker on `cmd_vel`. Trot (Raibert, leg odometry) for Go2/A2; ZMP preview walking for G1 | ✅ Go2/A2 to 0.8 m/s, all directions. 🟡 G1 ≤ 0.2 m/s, no side-step, occasional falls on long mixed runs (an RL policy is the upgrade path) |
-| 3.3 | Swap the stand-ins in the mine for the real models once they walk; keep the topic contract (`/<name>/cmd_vel`, `/<name>/odom`) | 🟡 stand-ins already wear the official meshes (static stand pose) |
+| 3.2 | Locomotion: RL velocity policies trained in Isaac Lab (`isaac/`), exported to numpy and run by `unitree_locomotion`'s `policy` node on `cmd_vel` (the model-based trot / ZMP walkers remain as `gait:=model`) | ✅ Go2 and A2 to 1 m/s in all directions, G1 to 0.6 m/s with turns on the spot and side-steps; no falls in repeated Gazebo test sequences |
+| 3.3 | Swap the stand-ins in the mine for the real models once they walk; keep the topic contract (`/<name>/cmd_vel`, `/<name>/odom`) | ✅ `legged:=true` (default): the Go2, A2 and G1 walk the mine on their policies, spawned on a release gantry; ramp traffic keeps right and keeps its distance. Full mission: **MISSION COMPLETE, 13/13 tasks** (1308 s sim); G1 max tilt 5° |
 * PX4/ArduPilot SITL or a multicopter motor model for the M350 / FlyCart.
 * Nav2 per robot (costmaps from LiDAR) to replace straight-line waypoint following.
 * Validate the 45° slope and grasping limits conservatively (sim-to-real gap, per the brief).
@@ -116,6 +116,8 @@ mission to `MISSION COMPLETE` with every robot moving on real terrain.
 Triggers: large-scale synthetic data for perception training, or photoreal demos.
 Export the same heightfield and layout to USD, re-create the robot topic contract through the
 Isaac ROS 2 bridge, and reuse `robomining_fleet` as is.
+
+## M6: Implemnt Unitree RobotSkills is an out-of-the-box framework that connects real R1-D, G1-D and R1-7a robots to frontier AI models. https://github.com/unitreerobotics/unitree_robotskills repository at https://github.com/unitreerobotics/
 
 ## 5. Risks and gaps (from the brief)
 

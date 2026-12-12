@@ -78,9 +78,19 @@ def test_pd_gains_are_stable_at_the_control_rate(pkg, robot, stem):
     kd*dt/I >= 2 (I = everything beyond the joint, about its axis). The G1 ankle-roll
     joints oscillated against their limits at kd=2 (I is only ~4e-4 kg m^2)."""
     d, _, _, _, ctrl, stand = load(pkg, robot, stem)
-    dt = 1.0 / ctrl["/**/controller_manager"]["ros__parameters"]["update_rate"]
-    gains = ctrl["/**/joint_trajectory_controller"]["ros__parameters"]["gains"]
     inertia = joint_inertias(os.path.join(d, "urdf", f"{stem}_upstream.urdf"), stand["joints"])
-    for j, g in gains.items():
-        assert g["d"] <= max_stable_kd(inertia[j], dt), f"{j}: kd {g['d']} > {max_stable_kd(inertia[j], dt):.3f}"
-        assert g["p"] * dt ** 2 / inertia[j] < 1.0, f"{j}: kp {g['p']} too stiff for I={inertia[j]:.2e}"
+    files = [(ctrl, None)]
+    policy_yaml = os.path.join(d, "config", f"{robot}_policy_controllers.yaml")
+    if os.path.isfile(policy_yaml):
+        # gains an RL policy was trained with (isaac/export_policy.py); the mine runs them
+        # with 2 ms physics steps, so the PD loop runs at 500 Hz
+        with open(policy_yaml) as f:
+            files.append((yaml.safe_load(f), 0.002))
+    for c, step in files:
+        dt = step or 1.0 / c["/**/controller_manager"]["ros__parameters"]["update_rate"]
+        gains = c["/**/joint_trajectory_controller"]["ros__parameters"]["gains"]
+        for j, g in gains.items():
+            assert isinstance(g["p"], float) and isinstance(g["d"], float), f"{j}: gains must be floats"
+            assert g["d"] <= max_stable_kd(inertia[j], dt), \
+                f"{j}: kd {g['d']} > {max_stable_kd(inertia[j], dt):.3f}"
+            assert g["p"] * dt ** 2 / inertia[j] < 1.0, f"{j}: kp {g['p']} too stiff for I={inertia[j]:.2e}"

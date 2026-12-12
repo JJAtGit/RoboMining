@@ -8,11 +8,13 @@
 
      Args:
        namespace  ROS namespace of the controller manager ("" = global)
+       gz_prefix  prefix of the Gazebo sensor topics: <gz_prefix>/imu, <gz_prefix>/odom
        fixed      true = bolt the base to the world (test rig: no balance needed)
        controllers  controller YAML passed to gz_ros2_control -->
 <robot name="a2" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="namespace" default=""/>
   <xacro:arg name="fixed" default="false"/>
+  <xacro:arg name="gz_prefix" default="a2"/>
   <xacro:arg name="controllers" default="$(find a2_description)/config/a2_controllers.yaml"/>
 
   <xacro:include filename="$(find a2_description)/urdf/a2_upstream.urdf"/>
@@ -39,13 +41,35 @@
     </plugin>
   </gazebo>
 
-  <!-- IMU on the base link; Gazebo topic <model>/imu, bridged to ROS by the launch file -->
+  <!-- Base velocity for the RL policy (trained on the true base velocity; a real robot
+       would use a state estimator). Gazebo topic <gz_prefix>/odom, twist in the base frame. -->
+  <gazebo>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>odom</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>100</odom_publish_frequency>
+      <odom_topic>$(arg gz_prefix)/odom</odom_topic>
+      <tf_topic>$(arg gz_prefix)/odom_tf</tf_topic>
+    </plugin>
+  </gazebo>
+
+  <!-- IMU on the base link; Gazebo topic <gz_prefix>/imu, bridged to ROS by the launch file -->
   <gazebo reference="base_link">
     <sensor name="imu" type="imu">
       <always_on>true</always_on>
       <update_rate>200</update_rate>
-      <topic>a2/imu</topic>
+      <topic>$(arg gz_prefix)/imu</topic>
       <gz_frame_id>base_link</gz_frame_id>
     </sensor>
   </gazebo>
+  <!-- Foot friction 0.7, inside the range the RL policy was trained on (isaac/robomining_rl).
+       Gazebo's default of 1.0 is at its top; there the A2 stumbled when turning on the spot. -->
+  <xacro:macro name="foot_friction" params="leg">
+    <gazebo reference="${leg}_foot"><mu1>0.7</mu1><mu2>0.7</mu2></gazebo>
+  </xacro:macro>
+  <xacro:foot_friction leg="FL"/>
+  <xacro:foot_friction leg="FR"/>
+  <xacro:foot_friction leg="RL"/>
+  <xacro:foot_friction leg="RR"/>
 </robot>

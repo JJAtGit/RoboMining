@@ -129,3 +129,28 @@ def test_unitree_robots_wear_official_meshes(tmp_path):
             assert 1.0 < top < 1.4  # G1 is 1.32 m tall; the head mesh origin sits just below
         seen.add(robot["type"])
     assert seen == set(SKINS)
+
+
+def test_legged_mode_leaves_unitree_robots_to_launch(tmp_path):
+    res = generate(PARAMS, FLEET, str(tmp_path), legged=True)
+    root = ET.parse(res["world"]).getroot()
+    models = {m.get("name") for m in root.iter("model")}
+    with open(res["fleet"]) as f:
+        robots = yaml.safe_load(f)["robots"]
+    with open(res["legged_sensors"]) as f:
+        sensors = yaml.safe_load(f)
+    walking = [r for r in robots if r["type"] in ("go2", "a2", "g1")]
+    assert walking and all(r["legged"] for r in walking)
+    for r in walking:
+        assert r["name"] not in models          # spawned at launch from the URDF
+        assert r["name"] in sensors and "<gazebo reference=" in sensors[r["name"]]
+        assert r["max_linear_speed"] <= 1.0
+    for r in robots:
+        if r["type"] not in ("go2", "a2", "g1"):
+            assert r["name"] in models and not r.get("legged")
+    assert float(root.find("world/physics/max_step_size").text) == 0.001
+    with open(res["bridge"]) as f:
+        bridged = {b["ros_topic_name"] for b in yaml.safe_load(f)}
+    for r in walking:
+        assert {f"/{r['name']}/odom", f"/{r['name']}/imu"} <= bridged
+        assert f"/{r['name']}/cmd_vel" not in bridged  # the walking controller reads cmd_vel in ROS

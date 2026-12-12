@@ -10,6 +10,9 @@ class SiteGraph:
         self.site_map = site_map
         self.nodes = {n: tuple(v["xyz"]) for n, v in site_map["nodes"].items()}
         self.zones = {n: v["zone"] for n, v in site_map["nodes"].items()}
+        # two-way traffic on the haul ramp keeps right: half a lane (a quarter of the ramp
+        # width) right of the centreline in the direction of travel
+        self.ramp_lane_offset = site_map.get("pit", {}).get("ramp_width", 0.0) / 4.0
         self.adj: dict[str, list[tuple[str, float]]] = {n: [] for n in self.nodes}
         for a, b, d in site_map["edges"]:
             self.adj[a].append((b, d))

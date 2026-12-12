@@ -9,3 +9,6 @@ __pycache__/
 src/unitree/*_description/meshes/
 src/unitree/*_description/urdf/*_upstream.urdf
 src/unitree/*_description/LICENSE.unitree
+# Isaac Lab training (isaac/): exported URDFs, converted USD and training logs are generated
+isaac/assets/
+isaac/logs/
