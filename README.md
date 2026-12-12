@@ -210,7 +210,7 @@ would need a state estimator.
 
 **In the mine** (`legged:=true`, the default), the full mission runs to *MISSION COMPLETE,
 13/13 tasks* with the G1, A2 and Go2 walking alongside the drone and the wheeled hauler: the G1
-walks down the ramp for both ore samples and back up to park, never tilting more than 5°.
+walks down the ramp for both ore samples and back up to park, never tilting more than 11° (stride policy, 1270 s sim).
 
 Measured in headless Gazebo runs (command → measured):
 
@@ -218,7 +218,7 @@ Measured in headless Gazebo runs (command → measured):
 |---|---|---|---|---|---|---|
 | Go2 | 0.5 → 0.50, 1.0 → 1.02 m/s | −0.5 → −0.49 | 0.4 → 0.39 | 0.8 → 0.72 rad/s | 0.6 m/s + 0.5 rad/s → 0.61 / 0.51 | no falls, tilt < 5° |
 | A2 | 0.5 → 0.49, 1.0 → 1.00 m/s | −0.5 → −0.51 | 0.4 → 0.38 | ±0.8 → 0.72 to 0.81 rad/s | 0.6 + 0.5 → 0.60 / 0.47 | 3/3 full sequences, no falls |
-| G1 | 0.3 → 0.32, 0.6 → 0.61 m/s | −0.3 → −0.27 to −0.29 | 0.2 → 0.15 | ±0.6 → 0.58 to 0.71 rad/s | 0.4 + 0.4 → 0.42 / 0.40 | 2/2 full sequences, no falls, tilt < 7° |
+| G1 | 0.4 → 0.44, 0.6 → 0.61 m/s | −0.3 → −0.17 | 0.2 → 0.20 (drifts forward 0.16) | +0.6 → 0.65, −0.6 → −0.26 to −0.45 rad/s | 0.4 + 0.4 → 0.43 / 0.49 | 2/2 full sequences at real time, no falls, tilt < 19°; alternating steps, no hopping |
 
 The A2's feet use friction 0.7 in Gazebo, inside the range it was trained on. At Gazebo's
 default of 1.0 it stumbled when turning on the spot.

@@ -170,6 +170,35 @@ def feet_air_time_biped_turning(env, command_name: str, threshold: float, sensor
     return reward * moving
 
 
+def biped_flight(env, command_name: str, sensor_cfg: SceneEntityCfg):
+    """1 while both feet are off the ground and a move is commanded: walking, not hopping.
+
+    Without it the G1 learned a fast skipping shuffle (both feet up 14% of the time, ~8
+    touchdowns/s at 0.4 m/s) that tracked speed well in Isaac but toppled in Gazebo.
+    """
+    import torch
+
+    sensor = env.scene.sensors[sensor_cfg.name]
+    contact = sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0
+    cmd = env.command_manager.get_command(command_name)
+    moving = (torch.linalg.norm(cmd[:, :2], dim=1) > 0.1) | (torch.abs(cmd[:, 2]) > 0.2)
+    return (~contact.any(dim=1)).float() * moving
+
+
+def swing_clearance(env, command_name: str, target: float, sensor_cfg: SceneEntityCfg, asset_cfg: SceneEntityCfg):
+    """Squared shortfall of a swinging foot's height above the other foot, below ``target`` m."""
+    import torch
+
+    sensor = env.scene.sensors[sensor_cfg.name]
+    swing = sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids] <= 0.0
+    z = env.scene[asset_cfg.name].data.body_pos_w.torch[:, asset_cfg.body_ids, 2]
+    lift = z - z.min(dim=1, keepdim=True)[0]
+    short = torch.clamp(target - lift, min=0.0) ** 2
+    cmd = env.command_manager.get_command(command_name)
+    moving = (torch.linalg.norm(cmd[:, :2], dim=1) > 0.1) | (torch.abs(cmd[:, 2]) > 0.2)
+    return torch.sum(short * swing, dim=1) * moving
+
+
 @configclass
 class G1Rewards(RewardsCfg):
     termination_penalty = RewTerm(func=mdp.is_terminated, weight=-200.0)
@@ -180,14 +209,28 @@ class G1Rewards(RewardsCfg):
     track_ang_vel_z_exp = RewTerm(
         func=mdp.track_ang_vel_z_world_exp, weight=2.0, params={"command_name": "base_velocity", "std": 0.5}
     )
+    # gait shaping (fine-tune "stride", isaac/README.md): longer steps, no flight, lift the feet
     feet_air_time = RewTerm(
         func=feet_air_time_biped_turning,
-        weight=0.75,
+        weight=1.0,
         params={
             "command_name": "base_velocity",
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_ankle_roll_link"),
-            "threshold": 0.4,
+            "threshold": 0.5,
         },
+    )
+    flight = RewTerm(
+        func=biped_flight,
+        weight=-2.0,
+        params={"command_name": "base_velocity",
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_ankle_roll_link")},
+    )
+    swing_clearance = RewTerm(
+        func=swing_clearance,
+        weight=-50.0,
+        params={"command_name": "base_velocity", "target": 0.08,
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_ankle_roll_link"),
+                "asset_cfg": SceneEntityCfg("robot", body_names=".*_ankle_roll_link")},
     )
     feet_slide = RewTerm(
         func=mdp.feet_slide,
