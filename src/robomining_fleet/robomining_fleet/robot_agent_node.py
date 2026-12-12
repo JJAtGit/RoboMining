@@ -4,6 +4,8 @@
 * publishes   cmd_vel                    (geometry_msgs/Twist)
 * publishes   /fleet/status              (RobotStatus heartbeat, 5 Hz)
 * subscribes  /fleet/status              (the others: ground robots keep their distance)
+* publishes   arm_gesture                (std_msgs/String 'action:seconds' at each waypoint action;
+                                          the G1's policy node plays a matching arm gesture)
 * serves      execute_task               (ExecuteTask action: follow waypoints, perform actions)
 
 Waypoint actions (collect_sample, inspect, load, dump, ...) are timed dwells for
@@ -23,11 +25,12 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from std_msgs.msg import String
 
 from robomining_interfaces.action import ExecuteTask
 from robomining_interfaces.msg import RobotStatus
 
-from .control import air_cmd, following_speed, ground_cmd, yaw_from_quat
+from .control import air_cmd, face_cmd, follow_point, following_speed, ground_cmd, yaw_from_quat
 
 
 class RobotAgent(Node):
@@ -50,8 +53,10 @@ class RobotAgent(Node):
         cb = ReentrantCallbackGroup()
         self.cmd_pub = self.create_publisher(Twist, "cmd_vel", 10)
         self.status_pub = self.create_publisher(RobotStatus, "/fleet/status", 10)
+        self.gesture_pub = self.create_publisher(String, "arm_gesture", 10)
         self.create_subscription(Odometry, "odom", self._on_odom, 10, callback_group=cb)
         self.others: dict[str, tuple] = {}  # robot_id -> (x, y, monotonic time) of moving ground robots
+        self.poses: dict[str, tuple] = {}   # robot_id -> ((x, y, z), yaw, monotonic time) of every robot
         self.create_subscription(RobotStatus, "/fleet/status", self._on_status, 50, callback_group=cb)
         self.create_timer(0.2, self._publish_status, callback_group=cb)
         self._server = ActionServer(
@@ -69,7 +74,10 @@ class RobotAgent(Node):
         """Track the other busy ground robots (parked, idle ones are not in the traffic)."""
         if msg.robot_id == self.robot_id:
             return
+        p, q = msg.pose.position, msg.pose.orientation
         with self._lock:
+            if msg.state != "OFFLINE":
+                self.poses[msg.robot_id] = ((p.x, p.y, p.z), yaw_from_quat(q.x, q.y, q.z, q.w), time.monotonic())
             if msg.kind == "ground" and msg.state == "BUSY":
                 self.others[msg.robot_id] = (msg.pose.position.x, msg.pose.position.y, time.monotonic())
             else:
@@ -136,6 +144,15 @@ class RobotAgent(Node):
                                f" via {' > '.join(n for n in g.route if n)}")
         ok, msg = True, "done"
         try:
+            if g.task_type == "follow":
+                for wp in wps:  # e.g. the climb off the parking slot
+                    ok, msg = self._drive_to(wp, goal_handle, fb, self.tol)
+                    if not ok:
+                        raise _Abort(msg)
+                ok, msg = self._follow(g, goal_handle, fb)
+                if not ok:
+                    raise _Abort(msg)
+                loops = 0
             for loop in range(loops):
                 for i, wp in enumerate(wps):
                     fb.waypoint_index, fb.waypoint_count, fb.loop = i, len(wps), loop
@@ -149,6 +166,7 @@ class RobotAgent(Node):
                         fb.phase = "ACTING"
                         goal_handle.publish_feedback(fb)
                         self.get_logger().info(f"[{g.task_id}] {act} at wp {i} ({dur:.0f}s)")
+                        self.gesture_pub.publish(String(data=f"{act}:{dur:.1f}"))
                         if not self._sleep_sim(dur, goal_handle):
                             raise _Abort("cancelled")
         except _Abort as e:
@@ -203,6 +221,41 @@ class RobotAgent(Node):
             elif (now - best_t) / 1e9 > self.stall_timeout:
                 self._stop()
                 return False, f"stalled {dist:.1f} m from waypoint {fb.waypoint_index}"
+            self.battery = max(0.0, self.battery - 0.0005)
+            if time.monotonic() - last_fb > 1.0:
+                fb.distance_to_waypoint = float(dist)
+                goal_handle.publish_feedback(fb)
+                last_fb = time.monotonic()
+            time.sleep(0.05)
+        return False, "shutdown"
+
+
+    def _follow(self, g, goal_handle, fb):
+        """Keep station behind and above ``g.target_robot`` until the task is cancelled (the
+        allocator ends it once the target has parked). Air robots only."""
+        target = g.target_robot
+        self.get_logger().info(f"[{g.task_id}] following {target}: {g.follow_height:.0f} m above, "
+                               f"{g.follow_behind:.0f} m behind")
+        fb.phase = "FOLLOWING"
+        last_fb = 0.0
+        while rclpy.ok():
+            if goal_handle.is_cancel_requested:
+                return False, "cancelled"
+            pose = self._pose()
+            with self._lock:
+                tp = self.poses.get(target)
+            if pose is None or tp is None or time.monotonic() - tp[2] > 3.0:
+                self._stop()  # hover until the target is heard from
+                time.sleep(0.1)
+                continue
+            (x, y, z), yaw = pose
+            txyz, tyaw, _ = tp
+            station = follow_point((x, y, z), txyz, tyaw, g.follow_height, g.follow_behind)
+            vx, vy, vz, _, dist = air_cmd((x, y, z), yaw, station, self.max_lin, self.max_ang)
+            cmd = Twist()
+            cmd.linear.x, cmd.linear.y, cmd.linear.z = vx, vy, vz
+            cmd.angular.z = face_cmd((x, y), yaw, txyz, self.max_ang)  # keep the target in view
+            self.cmd_pub.publish(cmd)
             self.battery = max(0.0, self.battery - 0.0005)
             if time.monotonic() - last_fb > 1.0:
                 fb.distance_to_waypoint = float(dist)

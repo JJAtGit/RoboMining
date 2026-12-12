@@ -14,6 +14,9 @@ Parameters  robot (go2|a2|g1), policy (path; default: the package's policies/<ro
             max_accel (m/s^2), max_ang_accel (rad/s^2): the command is slew-limited, because
             the policies were trained on (mostly) gentle command changes; an instant reversal
             from 1 m/s could tip the A2
+Subscribes  arm_gesture (std_msgs/String 'name:seconds', e.g. 'collect_sample:6'): play a
+            scripted arm gesture over the policy (gestures.py; robots with arms only). The
+            fleet's robot agent sends its waypoint actions here.
 """
 from __future__ import annotations
 
@@ -26,10 +29,11 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from std_msgs.msg import Empty
+from std_msgs.msg import Empty, String
 from sensor_msgs.msg import Imu, JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
+from . import gestures
 from .policy import Policy
 
 LEAD = 0.002  # s: the set-point ramp inside the controller; Isaac Lab steps the target
@@ -67,6 +71,10 @@ class PolicyNode(Node):
         self.late_ticks = 0
         self.worst_gap = 0.0
 
+        self.gesture = None
+        self.has_arms = all(j in self.policy.joint_names for j in gestures.REST)
+        if self.has_arms:
+            self.create_subscription(String, "arm_gesture", self.on_gesture, 10)
         self.create_subscription(Twist, "cmd_vel", self.on_cmd, 10)
         self.create_subscription(Imu, "imu", self.on_imu, qos_profile_sensor_data)
         self.create_subscription(Odometry, "odom", self.on_odom, qos_profile_sensor_data)
@@ -80,6 +88,22 @@ class PolicyNode(Node):
     def on_cmd(self, msg: Twist):
         self.cmd = self.policy.clip_command(msg.linear.x, msg.linear.y, msg.angular.z)
         self.cmd_time = self.get_clock().now()
+
+    def on_gesture(self, msg: String):
+        now = self.get_clock().now().nanoseconds * 1e-9
+        g = gestures.parse(msg.data, now, self.gesture)
+        if g is not self.gesture:
+            self.get_logger().info(f"arm gesture: {g.name} ({g.duration:.1f} s)" if g else "arm gesture: stop")
+        self.gesture = g
+
+    def arm_override(self, now):
+        if self.gesture is None:
+            return None, 0.0
+        t = now.nanoseconds * 1e-9
+        if self.gesture.finished(t):
+            self.gesture = None
+            return None, 0.0
+        return self.gesture.at(t)
 
     def on_imu(self, msg: Imu):
         o, w = msg.orientation, msg.angular_velocity
@@ -136,7 +160,9 @@ class PolicyNode(Node):
             a = min(1.0, elapsed / self.startup)
             target = (1 - a) * self.q_start + a * self.policy.default
         else:
-            target = self.policy.step(self.lin_vel, self.ang_vel, self.quat, self.command(), self.q, self.dq)
+            override, weight = self.arm_override(now)
+            target = self.policy.step(self.lin_vel, self.ang_vel, self.quat, self.command(), self.q, self.dq,
+                                      override, weight)
         msg = JointTrajectory()
         msg.joint_names = self.policy.joint_names
         pt = JointTrajectoryPoint()

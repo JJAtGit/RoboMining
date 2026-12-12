@@ -34,3 +34,25 @@ def test_following_speed_keeps_a_gap():
     assert following_speed(pose, [(-3.0, 0.0)], 3.0) == 3.0           # behind
     assert following_speed(pose, [(5.0, 5.0)], 3.0) == 3.0            # the other ramp lane
     assert following_speed(pose, [(5.0, 0.0)], -0.5) == -0.5          # reversing is not capped
+
+
+def test_follow_point_behind_and_above():
+    from robomining_fleet.control import face_cmd, follow_point
+    # target at the origin heading +x: station 5 m behind (-x) and 12 m up
+    assert follow_point((-5.0, 0.0, 12.0), (0.0, 0.0, 0.0), 0.0, 12.0, 5.0) == pytest.approx((-5.0, 0.0, 12.0))
+    # target in the pit (z -20), drone far away at 35 m: stay high until over it
+    gx, gy, gz = follow_point((100.0, 0.0, 35.0), (0.0, 0.0, -20.0), math.pi / 2, 12.0, 5.0)
+    assert (gx, gy) == pytest.approx((0.0, -5.0)) and gz == 35.0
+    # close: descend to the station
+    assert follow_point((1.0, -5.0, 35.0), (0.0, 0.0, -20.0), math.pi / 2, 12.0, 5.0)[2] == pytest.approx(-8.0)
+    assert face_cmd((0.0, 0.0), 0.0, (0.0, 10.0), 1.0) == 1.0     # target to the left: turn left
+    assert face_cmd((0.0, 0.0), 0.0, (0.2, 0.0), 1.0) == 0.0      # right underneath: hold yaw
+
+
+def test_ground_speed_fades_in_as_heading_lines_up():
+    # heading errors just inside the turn-on-the-spot limit: no jump to a fast arc
+    speeds = [ground_cmd((0, 0, 0), (10 * math.cos(e), 10 * math.sin(e)), 1.0, 1.0)[0]
+              for e in (0.79, 0.7, 0.6, 0.5, 0.4, 0.2)]
+    assert speeds[0] < 0.05
+    assert speeds == sorted(speeds)
+    assert speeds[-2] == pytest.approx(math.cos(0.4))

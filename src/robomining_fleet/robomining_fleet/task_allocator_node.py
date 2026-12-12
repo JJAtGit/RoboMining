@@ -18,7 +18,7 @@ from rclpy.node import Node
 from robomining_interfaces.action import ExecuteTask
 from robomining_interfaces.msg import RobotStatus, TaskState
 
-from .allocator import ACTIVE, FAILED, SUCCEEDED, RobotInfo, TaskBook, allocate
+from .allocator import ACTIVE, FAILED, SUCCEEDED, RobotInfo, TaskBook, allocate, finished_follows
 from .missions import plan_for
 from .routing import SiteGraph
 
@@ -47,6 +47,8 @@ class TaskAllocator(Node):
         self.create_subscription(RobotStatus, "/fleet/status", self._on_status, 50)
         self.create_timer(1.0, self._tick)
         self._done_logged = False
+        self.goal_handles = {}    # task_id -> goal handle (to end follow tasks)
+        self.ending = set()       # follow tasks being ended: their cancel counts as success
         self.get_logger().info(f"mission loaded: {len(self.book.tasks)} tasks, {len(self.fleet)} robots")
 
     # ----------------------------------------------------------------- inputs
@@ -68,6 +70,13 @@ class TaskAllocator(Node):
         for n, r in self.robots.items():
             if now - self.last_seen.get(n, -10**18) > self.status_timeout * 1e9:
                 r.state = "OFFLINE"
+        for task_id in finished_follows(self.book, self.robots):
+            gh = self.goal_handles.get(task_id)
+            if gh is not None and task_id not in self.ending:
+                self.ending.add(task_id)
+                self.get_logger().info(f"{task_id}: {self.book.tasks[task_id].task.params['target']} is done, "
+                                       "ending the follow")
+                gh.cancel_goal_async()
         for task_id, robot_id in allocate(self.book, self.robots, self._cost):
             self._dispatch(task_id, robot_id)
         if self.book.complete() and not self._done_logged:
@@ -87,6 +96,11 @@ class TaskAllocator(Node):
         goal.action_durations = [float(d) for d in plan.durations]
         goal.loops = 1  # loops already unrolled by the planner
         goal.altitude = float(cfg["cruise_altitude"])
+        if rec.task.type == "follow":
+            p = rec.task.params
+            goal.target_robot = str(p["target"])
+            goal.follow_height = float(p.get("height", 12.0))
+            goal.follow_behind = float(p.get("behind", 5.0))
         client = self.action_clients[robot_id]
         if not client.server_is_ready():
             self.book.mark(task_id, FAILED, f"{robot_id} action server not ready")
@@ -105,11 +119,16 @@ class TaskAllocator(Node):
             self._publish(task_id)
             return
         self.book.tasks[task_id].state = ACTIVE
+        self.goal_handles[task_id] = gh
         self._publish(task_id)
         gh.get_result_async().add_done_callback(lambda f, t=task_id: self._on_result(t, f))
 
     def _on_result(self, task_id, fut):
         res = fut.result().result
+        self.goal_handles.pop(task_id, None)
+        if task_id in self.ending:  # a follow we ended ourselves
+            self.ending.discard(task_id)
+            res.success, res.message = True, "target done"
         self.book.mark(task_id, SUCCEEDED if res.success else FAILED, res.message)
         self.get_logger().info(f"task {task_id}: {self.book.tasks[task_id].state} - {res.message}")
         self._publish(task_id)

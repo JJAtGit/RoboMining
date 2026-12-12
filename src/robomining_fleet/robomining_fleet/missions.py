@@ -7,6 +7,8 @@ Task types (RoboMining.pdf Phase 3 Steps 2-3):
   sample   G1: walk to a sample site, collect, carry to the drop zone, place
   haul     UGV: drive to the load point, load, drive to the dump point, dump
   goto     move to a node
+  follow   drone: keep station behind and above another robot until it has parked
+           (params: target, height, behind); the allocator ends the task
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ from .routing import SiteGraph
 
 # capability required by default for each task type
 TASK_CAPABILITY = {"survey": "survey", "patrol": "patrol", "inspect": "inspect",
-                   "sample": "sample", "haul": "haul", "goto": None}
+                   "sample": "sample", "haul": "haul", "goto": None, "follow": "follow"}
 
 
 @dataclass
@@ -45,6 +47,8 @@ class Task:
     def from_dict(cls, d: dict) -> "Task":
         if d["type"] not in TASK_CAPABILITY:
             raise ValueError(f"task {d['id']}: unknown type {d['type']}")
+        if d["type"] == "follow" and "target" not in d.get("params", {}):
+            raise ValueError(f"task {d['id']}: follow needs params.target (a robot name)")
         return cls(id=d["id"], type=d["type"], params=d.get("params", {}),
                    depends_on=list(d.get("depends_on", [])), priority=int(d.get("priority", 0)),
                    capability=d.get("capability", TASK_CAPABILITY[d["type"]]),
@@ -70,6 +74,8 @@ def task_stops(task: Task, graph: SiteGraph) -> list[Stop]:
                 Stop(p.get("dump", "rom_dump"), "dump", d)]
     if task.type == "goto":
         return [Stop(p["node"], land=bool(p.get("land", False)))]
+    if task.type == "follow":
+        return []  # no fixed route: the agent tracks the target live
     raise ValueError(task.type)
 
 

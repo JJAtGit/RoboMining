@@ -2,13 +2,15 @@
 #   the drone surveys the pit, the A2 patrols the ROM pad, the Go2 inspects the
 #   crusher/conveyor/leach pad, the G1 collects ore samples on the pit floor and
 #   drops them at the handoff zone, and the UGV hauls each sample to the ROM pad.
+#   After its survey the drone follows the G1 (12 m above, 5 m behind, facing it) until
+#   the G1 has parked again; the G1 moves its arms to collect and place each sample.
 #
 # Start and finish: every robot starts parked in the staging area (fleet.yaml),
 # and with finish.return_home each robot drives (or flies and lands) back to its
 # own parking slot once no remaining task could still need it. The mission is
 # complete when the whole fleet is parked together again.
 #
-# Fields: id, type (survey|patrol|inspect|sample|haul|goto), params,
+# Fields: id, type (survey|patrol|inspect|sample|haul|goto|follow), params,
 #         depends_on (task ids that must SUCCEED first), priority (higher first),
 #         capability (override), params.robot (pin to a robot).
 
@@ -20,6 +22,12 @@ tasks:
     type: survey
     priority: 10
     params: {spacing: 25.0, altitude: 35.0, margin: 10.0}
+
+  - id: follow_g1
+    type: follow
+    priority: 9
+    depends_on: [survey_pit]
+    params: {target: g1_01, height: 12.0, behind: 5.0}
 
   - id: patrol_rom_pad
     type: patrol

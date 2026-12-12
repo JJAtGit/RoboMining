@@ -24,6 +24,9 @@ def ground_cmd(pose, target, max_lin, max_ang, slow_radius=4.0):
     else:
         v = max_lin * min(1.0, dist / slow_radius) * math.cos(err)
         v = max(v, 0.2 * max_lin if dist > 0.5 else 0.0)
+        # fade the speed in as the heading lines up (none at 0.8 rad, full by 0.4 rad):
+        # stepping from turning on the spot straight to a fast arc tipped a walking Go2 over
+        v *= min(1.0, (0.8 - abs(err)) / 0.4)
     return v, w, dist
 
 
@@ -63,3 +66,24 @@ def air_cmd(pose3, yaw, target, max_lin, max_ang, slow_radius=6.0):
     horiz = math.hypot(d[0], d[1])
     wz = max(-max_ang, min(max_ang, 1.5 * wrap(math.atan2(d[1], d[0]) - yaw))) if horiz > 3.0 else 0.0
     return vx, vy, vw[2], wz, dist
+
+
+def follow_point(drone, target, target_yaw, height, behind, far=10.0):
+    """Station for a drone following ``target`` (x, y, z): ``behind`` metres back along the
+    target's heading and ``height`` metres above it. While the drone is more than ``far``
+    metres from that station it keeps its altitude (never lower than the station), so it
+    crosses the pit rim high and only descends once it is over the target."""
+    gx = target[0] - behind * math.cos(target_yaw)
+    gy = target[1] - behind * math.sin(target_yaw)
+    gz = target[2] + height
+    if math.hypot(gx - drone[0], gy - drone[1]) > far:
+        gz = max(gz, drone[2])
+    return gx, gy, gz
+
+
+def face_cmd(pose, yaw, target, max_ang, min_dist=1.0):
+    """Yaw rate turning a drone at ``pose`` to look at ``target`` (planar)."""
+    dx, dy = target[0] - pose[0], target[1] - pose[1]
+    if math.hypot(dx, dy) < min_dist:
+        return 0.0
+    return max(-max_ang, min(max_ang, 1.5 * wrap(math.atan2(dy, dx) - yaw)))

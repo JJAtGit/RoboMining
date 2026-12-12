@@ -93,6 +93,16 @@ Pieces:
 * `policy_node.py`: the ROS node. It blends to the default pose for 1 s, then runs the
   policy. Commands are clipped to the trained ranges, and a stale `cmd_vel` (> 0.5 s)
   means stop.
+* `gestures.py`: scripted arm gestures for the G1, played over the policy when a message
+  arrives on `arm_gesture` (`std_msgs/String`, `name:seconds`). `collect_sample` reaches
+  down, scoops and ends holding the sample in front of the chest. `place_sample` holds it
+  out, tips it and hands the arms back to the policy. During a gesture the shoulders,
+  elbows and wrists follow the keyframes; the legs and waist stay on the policy, which sees
+  the arms where its own targets would have put them. Try it on a standing G1:
+
+  ```bash
+  ros2 topic pub --once /arm_gesture std_msgs/msg/String "{data: 'collect_sample:6'}"
+  ```
 
 ### `model`: model-based fallback
 

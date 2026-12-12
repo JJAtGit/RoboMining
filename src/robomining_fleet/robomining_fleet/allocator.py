@@ -104,6 +104,28 @@ class TaskBook:
         rec.state, rec.detail = state, detail
 
 
+def finished_follows(book: TaskBook, robots: dict[str, RobotInfo]) -> list[str]:
+    """Active follow tasks whose target is done: parked by its return-home task, or (without
+    one) idle with no work left. A follow has no end of its own, so the allocator ends it."""
+    out = []
+    for tid, rec in book.tasks.items():
+        if rec.task.type != "follow" or rec.state != ACTIVE:
+            continue
+        target = rec.task.params["target"]
+        robot = robots.get(target)
+        home = book.tasks.get(f"return_home_{target}")
+        if robot is None or robot.state == "OFFLINE":
+            done = True
+        elif home is not None:
+            done = home.state == SUCCEEDED
+        else:
+            working = any(r.robot == target and r.state in (ASSIGNED, ACTIVE) for r in book.tasks.values())
+            done = robot.state == "IDLE" and not working and not book.has_work_for(robot)
+        if done:
+            out.append(tid)
+    return out
+
+
 def allocate(book: TaskBook, robots: dict[str, RobotInfo],
              cost_fn: Callable[[Task, RobotInfo], float]) -> list[tuple[str, str]]:
     """Return [(task_id, robot_id)] for this tick and mark them ASSIGNED."""

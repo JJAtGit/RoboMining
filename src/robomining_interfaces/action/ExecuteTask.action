@@ -1,12 +1,15 @@
 # Goal sent by the task allocator to /<robot_id>/execute_task
 string task_id
-string task_type                 # survey | patrol | inspect | sample | haul | goto
+string task_type                 # survey | patrol | inspect | sample | haul | goto | follow
 string[] route                   # named site-map nodes traversed (for logging/visualisation)
 geometry_msgs/Point[] waypoints  # world-frame path to follow, in order
 string[] waypoint_actions        # per waypoint: '' (pass through) or an action name, e.g. collect_sample
 float32[] action_durations       # seconds to spend on each waypoint action
 uint32 loops                     # repeat the waypoint list this many times (patrols); 0 == 1
 float32 altitude                 # air robots: cruise altitude above the surface (0 = use default)
+string target_robot              # follow: the robot to follow (its pose comes from /fleet/status)
+float32 follow_height            # follow: metres above the target
+float32 follow_behind            # follow: metres behind the target, along its heading
 ---
 bool success
 string message

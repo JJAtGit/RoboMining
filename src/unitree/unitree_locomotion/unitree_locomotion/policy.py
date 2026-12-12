@@ -51,9 +51,11 @@ class Policy:
         self.action_idx = np.array([self.joint_names.index(j) for j in self.action_names])
         self.limits = np.array(COMMAND_LIMITS[self.robot])
         self.last_action = np.zeros(len(self.action_names))
+        self.last_target = self.default.copy()   # policy's own targets (before any override)
 
     def reset(self):
         self.last_action[:] = 0.0
+        self.last_target = self.default.copy()
 
     def clip_command(self, vx, vy, wz):
         c = np.array([vx, vy, wz], dtype=float)
@@ -72,10 +74,28 @@ class Policy:
                 x = np.where(x > 0, x, np.expm1(x))  # ELU
         return x
 
-    def step(self, lin_vel_b, ang_vel_b, quat_xyzw, command, q, dq):
-        """One policy step; returns joint position targets in ``joint_names`` order."""
+    def step(self, lin_vel_b, ang_vel_b, quat_xyzw, command, q, dq, override=None, weight=0.0):
+        """One policy step; returns joint position targets in ``joint_names`` order.
+
+        ``override`` ({joint: target}) with ``weight`` 0..1 blends those joints' targets
+        towards scripted values (arm gestures). The policy keeps seeing those joints where
+        its own targets would have put them, so the scripted arms do not push its
+        observation outside what it was trained on; it balances against their effect on the
+        body like any other disturbance.
+        """
+        q = np.array(q, dtype=float)
+        dq = np.array(dq, dtype=float)
+        idx = None
+        if override and weight > 0.0:
+            idx = np.array([self.joint_names.index(j) for j in override])
+            vals = np.array(list(override.values()), dtype=float)
+            q[idx] += weight * (self.last_target[idx] - q[idx])
+            dq[idx] *= 1.0 - weight
         action = self.forward(self.observation(lin_vel_b, ang_vel_b, quat_xyzw, command, q, dq))
         self.last_action = action
         target = self.default.copy()
         target[self.action_idx] += self.scale * action
+        self.last_target = target.copy()
+        if idx is not None:
+            target[idx] += weight * (vals - target[idx])
         return target

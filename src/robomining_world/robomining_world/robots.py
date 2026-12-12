@@ -73,7 +73,7 @@ ROBOT_TYPES: dict[str, RobotSpec] = {
                       sensors=[("lidar_down", "lidar", (0, 0, -0.25, 0, math.pi / 2, 0)),
                                ("camera_down", "camera", (0.1, 0, -0.25, 0, math.pi / 2, 0)),
                                ("imu", "imu", None)],
-                      capabilities=["survey", "map"]),
+                      capabilities=["survey", "map", "follow"]),
     # DJI FlyCart 30: heavy-lift (30 kg) aerial transport
     "flycart30": RobotSpec("air", (2.8, 3.1, 0.9), 65.0, (0.9, 0.9, 0.9), 10.0, 0.8,
                            sensors=[("camera_down", "camera", (0.3, 0, -0.5, 0, math.pi / 2, 0)),

@@ -129,3 +129,30 @@ def test_mission_not_complete_until_fleet_is_home(mission):
     for rec in book.tasks.values():
         rec.state = SUCCEEDED
     assert book.complete()
+
+
+def test_follow_ends_when_target_has_parked():
+    from robomining_fleet.allocator import finished_follows
+    mission = {"finish": {"return_home": True},
+               "tasks": [{"id": "s", "type": "sample", "params": {"site": "sample_site_1"}},
+                         {"id": "f", "type": "follow", "params": {"target": "g1"}}]}
+    book = TaskBook.from_mission(mission, homes=HOMES)
+    robots = fleet()
+    robots["m350"].capabilities = ["survey", "map", "follow"]
+    out = dict(allocate(book, robots, lambda t, r: 1.0))
+    assert out["f"] == "m350" and out["s"] == "g1"
+    book.tasks["f"].state = ACTIVE
+    assert finished_follows(book, robots) == []
+    book.mark("s", SUCCEEDED)
+    assert finished_follows(book, robots) == []          # g1 still has to walk home
+    book.tasks["return_home_g1"].state = SUCCEEDED
+    assert finished_follows(book, robots) == ["f"]
+    # the drone itself only goes home after the follow
+    assert book.has_work_for(robots["m350"]) is False
+
+
+def test_follow_needs_a_target():
+    import pytest
+    from robomining_fleet.missions import Task
+    with pytest.raises(ValueError):
+        Task.from_dict({"id": "f", "type": "follow", "params": {}})
