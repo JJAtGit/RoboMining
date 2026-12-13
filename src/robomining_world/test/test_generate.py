@@ -154,3 +154,34 @@ def test_legged_mode_leaves_unitree_robots_to_launch(tmp_path):
     for r in walking:
         assert {f"/{r['name']}/odom", f"/{r['name']}/imu"} <= bridged
         assert f"/{r['name']}/cmd_vel" not in bridged  # the walking controller reads cmd_vel in ROS
+
+
+def test_m350_gimbal_payload():
+    """The M350 carries its camera and LiDAR on a yaw -> roll -> pitch gimbal whose axes
+    are commanded from ROS 2, starting at nadir for surveying."""
+    from robomining_world.robots import GIMBAL, robot_sdf
+    xml, bridges = robot_sdf("m350_x", "m350", (0, 0, 1, 0, 0, 0))
+    model = ET.fromstring(xml)
+    links = {l.get("name"): l for l in model.iter("link")}
+    joints = {j.get("name"): j for j in model.iter("joint")}
+    chain = [(j.find("parent").text, j.find("child").text) for j in joints.values()]
+    assert chain == [("base_link", "gimbal_yaw_link"), ("gimbal_yaw_link", "gimbal_roll_link"),
+                     ("gimbal_roll_link", "gimbal_pitch_link")]
+    head = {s.get("name"): s.get("type") for s in links["gimbal_pitch_link"].iter("sensor")}
+    assert head == {"camera": "camera", "lidar": "gpu_lidar"}
+    assert [s.get("name") for s in links["base_link"].iter("sensor")] == ["imu"]
+    assert all(links[n].find("gravity").text == "0" for n in links)   # flies like the body
+
+    ctrls = {p.find("joint_name").text: p for p in model.iter("plugin")
+             if p.get("name") == "gz::sim::systems::JointPositionController"}
+    assert set(ctrls) == set(joints)
+    assert float(ctrls["gimbal_pitch_joint"].find("initial_position").text) == GIMBAL["start"]["pitch"]
+    assert all(float(c.find("i_max").text) > 0 for c in ctrls.values())
+
+    topics = {b["ros_topic_name"]: b for b in bridges}
+    for axis in ("yaw", "roll", "pitch"):
+        b = topics[f"/m350_x/gimbal/{axis}/cmd_pos"]
+        assert b["direction"] == "ROS_TO_GZ" and b["ros_type_name"] == "std_msgs/msg/Float64"
+    for t in ("/m350_x/camera/image", "/m350_x/camera/camera_info", "/m350_x/lidar/points",
+              "/m350_x/gimbal/joint_states", "/m350_x/imu", "/m350_x/odom"):
+        assert topics[t]["direction"] == "GZ_TO_ROS"

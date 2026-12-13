@@ -6,6 +6,8 @@
 * subscribes  /fleet/status              (the others: ground robots keep their distance)
 * publishes   arm_gesture                (std_msgs/String 'action:seconds' at each waypoint action;
                                           the G1's policy node plays a matching arm gesture)
+* publishes   gimbal/{yaw,pitch}/cmd_pos (std_msgs/Float64, radians: while following, the
+                                          drone's gimbal camera tracks the target; nadir after)
 * serves      execute_task               (ExecuteTask action: follow waypoints, perform actions)
 
 Waypoint actions (collect_sample, inspect, load, dump, ...) are timed dwells for
@@ -25,12 +27,13 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from std_msgs.msg import String
+from std_msgs.msg import Float64, String
 
 from robomining_interfaces.action import ExecuteTask
 from robomining_interfaces.msg import RobotStatus
 
-from .control import air_cmd, face_cmd, follow_point, following_speed, ground_cmd, yaw_from_quat
+from .control import (GIMBAL_NADIR, air_cmd, face_cmd, follow_point, following_speed, gimbal_aim,
+                      ground_cmd, yaw_from_quat)
 
 
 class RobotAgent(Node):
@@ -54,6 +57,8 @@ class RobotAgent(Node):
         self.cmd_pub = self.create_publisher(Twist, "cmd_vel", 10)
         self.status_pub = self.create_publisher(RobotStatus, "/fleet/status", 10)
         self.gesture_pub = self.create_publisher(String, "arm_gesture", 10)
+        self.gimbal_pubs = {a: self.create_publisher(Float64, f"gimbal/{a}/cmd_pos", 10)
+                            for a in ("yaw", "pitch")}
         self.create_subscription(Odometry, "odom", self._on_odom, 10, callback_group=cb)
         self.others: dict[str, tuple] = {}  # robot_id -> (x, y, monotonic time) of moving ground robots
         self.poses: dict[str, tuple] = {}   # robot_id -> ((x, y, z), yaw, monotonic time) of every robot
@@ -230,7 +235,17 @@ class RobotAgent(Node):
         return False, "shutdown"
 
 
+    def _aim_gimbal(self, gyaw, pitch):
+        for axis, v in (("yaw", gyaw), ("pitch", pitch)):
+            self.gimbal_pubs[axis].publish(Float64(data=float(v)))
+
     def _follow(self, g, goal_handle, fb):
+        try:
+            return self._follow_loop(g, goal_handle, fb)
+        finally:
+            self._aim_gimbal(*GIMBAL_NADIR)   # back to looking straight down
+
+    def _follow_loop(self, g, goal_handle, fb):
         """Keep station behind and above ``g.target_robot`` until the task is cancelled (the
         allocator ends it once the target has parked). Air robots only."""
         target = g.target_robot
@@ -256,6 +271,7 @@ class RobotAgent(Node):
             cmd.linear.x, cmd.linear.y, cmd.linear.z = vx, vy, vz
             cmd.angular.z = face_cmd((x, y), yaw, txyz, self.max_ang)  # keep the target in view
             self.cmd_pub.publish(cmd)
+            self._aim_gimbal(*gimbal_aim((x, y, z), yaw, txyz))       # and the camera on it
             self.battery = max(0.0, self.battery - 0.0005)
             if time.monotonic() - last_fb > 1.0:
                 fb.distance_to_waypoint = float(dist)

@@ -56,3 +56,22 @@ def test_ground_speed_fades_in_as_heading_lines_up():
     assert speeds[0] < 0.05
     assert speeds == sorted(speeds)
     assert speeds[-2] == pytest.approx(math.cos(0.4))
+
+
+def test_gimbal_aim_points_camera_at_target():
+    import math
+    from robomining_fleet.control import GIMBAL_PITCH, gimbal_aim
+    # 5 m behind and 12 m above a target dead ahead: yaw 0, pitched down atan(12/5)
+    gy, gp = gimbal_aim((0, 0, 12), 0.0, (5, 0, 0))
+    assert abs(gy) < 1e-9 and abs(gp - math.atan2(12, 5)) < 1e-9
+    # target to the left of a drone heading +x: gimbal yaws +90 deg
+    gy, _ = gimbal_aim((0, 0, 10), 0.0, (0, 5, 0))
+    assert abs(gy - math.pi / 2) < 1e-9
+    # heading is taken off: drone already facing the target
+    gy, _ = gimbal_aim((0, 0, 10), math.pi / 2, (0, 5, 0))
+    assert abs(gy) < 1e-9
+    # (almost) straight below: yaw 0, pitched (almost) to nadir
+    gy, gp = gimbal_aim((1, 1, 10), 2.0, (1.1, 1, 0))
+    assert gy == 0.0 and abs(gp - math.pi / 2) < 0.02
+    # target above the drone: clamped to the gimbal's 30 deg up-tilt
+    assert gimbal_aim((0, 0, 0), 0.0, (1, 0, 10))[1] == GIMBAL_PITCH[0]

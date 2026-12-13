@@ -147,6 +147,32 @@ Every robot uses its name as its ROS namespace: `/<robot>/cmd_vel`, `/<robot>/od
 frame), `/<robot>/imu`, `/<robot>/lidar` (+ `/points`), `/<robot>/camera/image` and
 `/<robot>/execute_task` (action).
 
+### M350 gimbal payload
+
+The M350 carries a Zenmuse L2/H20T-style payload: an RGB camera (1920×1080, 70°) and a 3D
+LiDAR (360×32 beams, 70°×75°, 250 m) side by side on a 3-axis gimbal under the nose. The
+gimbal is a yaw → roll → pitch joint chain, with one Gazebo `JointPositionController` per
+axis. It starts pointing straight down (nadir) for surveying. Point it from ROS 2 in radians,
+relative to the drone body:
+
+```bash
+ros2 topic pub --once /m350_survey/gimbal/pitch/cmd_pos std_msgs/msg/Float64 "{data: 0.4}"
+```
+
+| Axis | Topic (`std_msgs/Float64`) | Range |
+|---|---|---|
+| yaw | `/m350_survey/gimbal/yaw/cmd_pos` | ±180° |
+| roll | `/m350_survey/gimbal/roll/cmd_pos` | ±45° |
+| pitch | `/m350_survey/gimbal/pitch/cmd_pos` | −30° (up) to +90° (nadir); 0 is level |
+
+The joint angles are on `/m350_survey/gimbal/joint_states`. The images are on
+`/m350_survey/camera/image` and the point clouds on `/m350_survey/lidar/points`. The drone
+body stays level in flight, so the gimbal needs no stabilisation. During a `follow` task the drone's
+agent aims the gimbal at the target itself (overriding manual commands), and points it back
+down when the task ends. Gazebo renders the sensors
+as fast as the GPU allows: on the RTX 5060 test machine that was about 12–15 Hz for the
+camera (set to 30) and 4–5 Hz for the LiDAR (set to 10), with the sim still at real time.
+
 ### Official Unitree models (Go2, A2, G1)
 
 The `src/unitree/` packages wrap the official models from
@@ -255,7 +281,8 @@ moving robots never pass between parked ones. Slots are set in
    The arm gestures are scripted (`unitree_locomotion/gestures.py`); the walking policy keeps
    the legs balancing underneath.
 5. **follow_g1**: after its survey the M350 follows the G1 at 12 m above and 5 m behind,
-   turning to face it, until the G1 has parked again. It crosses the pit rim at altitude and
+   turning to face it and aiming its gimbal camera at it, until the G1 has parked again.
+   The gimbal then returns to nadir. It crosses the pit rim at altitude and
    only descends once it is over the G1. Any mission can use `type: follow` with
    `params: {target: <robot>, height: <m>, behind: <m>}`.
 6. **haul_1 / haul_2**: each depends on its sample. The UGV drives down the ramp, loads, climbs back out and dumps on the ROM pad.

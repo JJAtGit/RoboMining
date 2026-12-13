@@ -81,6 +81,22 @@ def follow_point(drone, target, target_yaw, height, behind, far=10.0):
     return gx, gy, gz
 
 
+# the M350's gimbal limits (robomining_world.robots.GIMBAL): pitch is positive nose-down
+GIMBAL_PITCH = (-0.5236, math.pi / 2)
+GIMBAL_NADIR = (0.0, math.pi / 2)
+
+
+def gimbal_aim(pose, yaw, target, min_dist=0.5):
+    """(yaw, pitch) gimbal angles, relative to a level drone body at ``pose`` with heading
+    ``yaw``, that point the camera at ``target`` (x, y, z). Yaw is 0 when the target is
+    straight below (within ``min_dist``), where any yaw sees it."""
+    dx, dy = target[0] - pose[0], target[1] - pose[1]
+    horiz = math.hypot(dx, dy)
+    gyaw = wrap(math.atan2(dy, dx) - yaw) if horiz >= min_dist else 0.0
+    pitch = math.atan2(pose[2] - target[2], horiz)
+    return gyaw, max(GIMBAL_PITCH[0], min(GIMBAL_PITCH[1], pitch))
+
+
 def face_cmd(pose, yaw, target, max_ang, min_dist=1.0):
     """Yaw rate turning a drone at ``pose`` to look at ``target`` (planar)."""
     dx, dy = target[0] - pose[0], target[1] - pose[1]

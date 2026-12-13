@@ -8,7 +8,8 @@ Gazebo controller instead of a full legged/flight controller:
   wheels + two frictionless casters) driven by ``gz-sim-diff-drive-system`` so
   they follow real terrain (benches, ramp) and pivot cleanly on the spot;
 * drones (M350, FlyCart 30) - gravity-free body driven by
-  ``gz-sim-velocity-control-system``.
+  ``gz-sim-velocity-control-system``. The M350's camera and LiDAR ride on a 3-axis
+  gimbal (``GIMBAL``) whose joints are position-controlled from ROS 2.
 
 Every robot publishes world-frame odometry and uses the ROS namespace == model
 name convention: all Gazebo topics are ``/<name>/...`` and bridged 1:1.
@@ -39,6 +40,7 @@ class RobotSpec:
     torso: tuple | None = None   # extra visual/collision volume above the base
     sensors: list = field(default_factory=list)
     capabilities: list = field(default_factory=list)
+    gimbal: list = field(default_factory=list)   # sensors on a 3-axis gimbal (see GIMBAL)
 
 
 ROBOT_TYPES: dict[str, RobotSpec] = {
@@ -68,17 +70,33 @@ ROBOT_TYPES: dict[str, RobotSpec] = {
                               ("camera", "camera", (1.62, 0, 0.75, 0, 0.1, 0)),
                               ("imu", "imu", None)],
                      capabilities=["haul"]),
-    # DJI Matrice 350 RTK + Zenmuse L1-style LiDAR
-    "m350": RobotSpec("air", (0.81, 0.67, 0.43), 6.5, (0.10, 0.10, 0.10), 8.0, 1.0,
-                      sensors=[("lidar_down", "lidar", (0, 0, -0.25, 0, math.pi / 2, 0)),
-                               ("camera_down", "camera", (0.1, 0, -0.25, 0, math.pi / 2, 0)),
-                               ("imu", "imu", None)],
+    # DJI Matrice 350 RTK (6.47 kg) with a Zenmuse L2/H20T-style payload: RGB camera and
+    # 3D LiDAR side by side on a 3-axis gimbal under the nose (see GIMBAL)
+    "m350": RobotSpec("air", (0.81, 0.67, 0.43), 6.47, (0.10, 0.10, 0.10), 8.0, 1.0,
+                      sensors=[("imu", "imu", None)],
+                      gimbal=[("camera_gimbal", "camera", (0.07, 0.02, 0, 0, 0, 0)),
+                              ("lidar_gimbal", "lidar", (0.07, -0.02, 0, 0, 0, 0))],
                       capabilities=["survey", "map", "follow"]),
     # DJI FlyCart 30: heavy-lift (30 kg) aerial transport
     "flycart30": RobotSpec("air", (2.8, 3.1, 0.9), 65.0, (0.9, 0.9, 0.9), 10.0, 0.8,
                            sensors=[("camera_down", "camera", (0.3, 0, -0.5, 0, math.pi / 2, 0)),
                                     ("imu", "imu", None)],
                            capabilities=["air_transport"]),
+}
+
+# 3-axis gimbal (yaw -> roll -> pitch) for RobotSpec.gimbal sensors: payload ~0.9 kg.
+# Each axis has a JointPositionController on /<name>/gimbal/<axis>/cmd_pos (radians,
+# relative to the body). Pitch is positive nose-down: 0 = level, pi/2 = nadir.
+GIMBAL = {
+    "mount": (0.12, 0.0, -0.08),        # below the nose, from the body centre
+    # axis: (parent, offset from the parent, joint axis, lower, upper, link mass)
+    "yaw": ("base_link", None, "0 0 1", -math.pi, math.pi, 0.15),
+    "roll": ("gimbal_yaw_link", (0.0, 0.0, -0.04), "1 0 0", -0.785, 0.785, 0.15),
+    "pitch": ("gimbal_roll_link", (0.02, 0.0, -0.04), "0 1 0", -0.5236, 1.5708, 0.60),
+    "head": (0.14, 0.12, 0.10),         # sensor head box (m)
+    "start": {"yaw": 0.0, "roll": 0.0, "pitch": math.pi / 2},   # nadir, for surveying
+    "pid": (10.0, 0.1, 0.5),
+    "i_max": 0.05,                      # N m
 }
 
 # legged robots: real Unitree models, walking (see module docstring)
@@ -113,12 +131,14 @@ ROS = {
     "twist": "geometry_msgs/msg/Twist", "odom": "nav_msgs/msg/Odometry",
     "imu": "sensor_msgs/msg/Imu", "scan": "sensor_msgs/msg/LaserScan",
     "points": "sensor_msgs/msg/PointCloud2", "image": "sensor_msgs/msg/Image",
-    "caminfo": "sensor_msgs/msg/CameraInfo",
+    "caminfo": "sensor_msgs/msg/CameraInfo", "float": "std_msgs/msg/Float64",
+    "joints": "sensor_msgs/msg/JointState",
 }
 GZ = {
     "twist": "gz.msgs.Twist", "odom": "gz.msgs.Odometry", "imu": "gz.msgs.IMU",
     "scan": "gz.msgs.LaserScan", "points": "gz.msgs.PointCloudPacked",
-    "image": "gz.msgs.Image", "caminfo": "gz.msgs.CameraInfo",
+    "image": "gz.msgs.Image", "caminfo": "gz.msgs.CameraInfo", "float": "gz.msgs.Double",
+    "joints": "gz.msgs.Model",
 }
 
 
@@ -156,14 +176,16 @@ def _sensor(name, robot, kind, sname, pose):
         return (f'<sensor name="{sname}" type="imu"><always_on>1</always_on>'
                 f"<update_rate>100</update_rate><topic>/{robot}/imu</topic>{frame}</sensor>",
                 [_bridge(f"/{robot}/imu", "imu")])
-    if kind in ("lidar3d", "lidar2d", "lidar_down"):
+    if kind in ("lidar3d", "lidar2d", "lidar_down", "lidar_gimbal"):
+        rng = (0.2, 30.0, 0.01)
         if kind == "lidar3d":
             h, v = (360, -math.pi, math.pi), (16, -0.26, 0.26)
         elif kind == "lidar2d":
             h, v = (540, -2.36, 2.36), (1, 0.0, 0.0)
-        else:  # downward survey scanner (L1-style, 70 deg swath)
-            h, v = (200, -0.61, 0.61), (16, -0.06, 0.06)
-        rng_max = 100.0 if kind == "lidar_down" else 30.0
+        elif kind == "lidar_down":  # downward survey scanner (L1-style, 70 deg swath)
+            h, v, rng = (200, -0.61, 0.61), (16, -0.06, 0.06), (0.2, 100.0, 0.01)
+        else:  # gimbal LiDAR (L2-style): 70 x 75 deg field of view, 250 m
+            h, v, rng = (360, -0.6108, 0.6108), (32, -0.6545, 0.6545), (0.5, 250.0, 0.02)
         xml = (f'<sensor name="{sname}" type="gpu_lidar"><pose>{_pose(pose)}</pose>'
                f"<always_on>1</always_on><update_rate>10</update_rate><visualize>0</visualize>"
                f"<topic>{t}</topic>{frame}<lidar><scan>"
@@ -171,25 +193,83 @@ def _sensor(name, robot, kind, sname, pose):
                f"<max_angle>{h[2]}</max_angle></horizontal>"
                f"<vertical><samples>{v[0]}</samples><min_angle>{v[1]}</min_angle>"
                f"<max_angle>{v[2]}</max_angle></vertical></scan>"
-               f"<range><min>0.2</min><max>{rng_max}</max><resolution>0.01</resolution></range>"
+               f"<range><min>{rng[0]}</min><max>{rng[1]}</max><resolution>{rng[2]}</resolution></range>"
                f"</lidar></sensor>")
         bridges = [_bridge(t, "scan")]
         if v[0] > 1:
             bridges.append(_bridge(f"{t}/points", "points"))
         return xml, bridges
-    if kind in ("camera", "camera_down"):
+    if kind in ("camera", "camera_down", "camera_gimbal"):
+        # gimbal camera (H20T-style wide camera): 1080p at 30 Hz, ~70 deg
+        rate, fov, w, hgt = (30, 1.2217, 1920, 1080) if kind == "camera_gimbal" else (10, 1.2, 640, 480)
         xml = (f'<sensor name="{sname}" type="camera"><pose>{_pose(pose)}</pose>'
-               f"<always_on>1</always_on><update_rate>10</update_rate>"
+               f"<always_on>1</always_on><update_rate>{rate}</update_rate>"
                f"<topic>{t}/image</topic>{frame}<camera>"
                f"<camera_info_topic>{t}/camera_info</camera_info_topic>"
-               f"<horizontal_fov>1.2</horizontal_fov><image><width>640</width>"
-               f"<height>480</height><format>R8G8B8</format></image>"
+               f"<horizontal_fov>{fov}</horizontal_fov><image><width>{w}</width>"
+               f"<height>{hgt}</height><format>R8G8B8</format></image>"
                f"<clip><near>0.1</near><far>300</far></clip></camera></sensor>")
         return xml, [_bridge(f"{t}/image", "image"), _bridge(f"{t}/camera_info", "caminfo")]
     raise ValueError(f"unknown sensor kind {kind}")
 
 
 # --------------------------------------------------------------- builders
+
+def _gimbal(name: str, spec: RobotSpec) -> tuple[str, list]:
+    """Links, joints and plugins of the 3-axis gimbal carrying ``spec.gimbal``'s sensors."""
+    xml, plugins, bridges = [], [], []
+    hx, hy, hz = GIMBAL["head"]
+    kp, ki, kd = GIMBAL["pid"]
+    grey = _material((0.2, 0.2, 0.2))
+    for axis in ("yaw", "roll", "pitch"):
+        parent, off, ax, lo, hi, m = GIMBAL[axis]
+        link, joint = f"gimbal_{axis}_link", f"gimbal_{axis}_joint"
+        # link poses are relative to the parent link (the body for the yaw link)
+        rel = f' relative_to="{parent}"'
+        p = GIMBAL["mount"] if off is None else off
+        if axis == "pitch":   # the sensor head
+            body = (_inertial(m, GIMBAL["head"])
+                    + f'<collision name="col"><geometry><box><size>{hx} {hy} {hz}</size></box>'
+                    f"</geometry></collision>"
+                    f'<visual name="vis"><geometry><box><size>{hx} {hy} {hz}</size></box></geometry>'
+                    f"{grey}</visual>"
+                    + "".join(
+                        f'<visual name="lens_{i}"><pose>{hx / 2:.3f} {y:.3f} 0 0 1.5708 0</pose>'
+                        f"<geometry><cylinder><radius>0.02</radius><length>0.01</length></cylinder>"
+                        f"</geometry>{_material((0.02, 0.02, 0.05))}</visual>"
+                        for i, y in enumerate((0.02, -0.02))))
+            for kind, sname, spose in spec.gimbal:
+                x, b = _sensor(name, name, kind, sname, spose)
+                body += x
+                bridges += b
+        else:                 # a motor arm: small cylinder along the axis below
+            body = (_inertial(m, (0.04, 0.04, 0.04))
+                    + f'<visual name="vis"><pose>0 0 -0.02 0 0 0</pose><geometry><cylinder>'
+                    f"<radius>0.02</radius><length>0.04</length></cylinder></geometry>{grey}</visual>")
+        xml.append(f'<link name="{link}"><gravity>0</gravity><pose{rel}>{_pose((*p, 0, 0, 0))}</pose>'
+                   f"{body}</link>"
+                   f'<joint name="{joint}" type="revolute"><parent>{parent}</parent><child>{link}'
+                   f"</child><axis><xyz>{ax}</xyz><limit><lower>{lo}</lower><upper>{hi}</upper>"
+                   f"<effort>5</effort><velocity>3</velocity></limit>"
+                   f"<dynamics><damping>0.05</damping><friction>0.01</friction></dynamics></axis></joint>")
+        topic = f"/{name}/gimbal/{axis}/cmd_pos"
+        plugins.append(f'<plugin filename="gz-sim-joint-position-controller-system" '
+                       f'name="gz::sim::systems::JointPositionController">'
+                       f"<joint_name>{joint}</joint_name><topic>{topic}</topic>"
+                       f"<p_gain>{kp}</p_gain><i_gain>{ki}</i_gain><d_gain>{kd}</d_gain>"
+                       # cap the integral: a command past a joint limit winds it up, which
+                       # left the axis ~3 deg off for minutes after the next command
+                       f"<i_max>{GIMBAL['i_max']}</i_max><i_min>{-GIMBAL['i_max']}</i_min>"
+                       f"<initial_position>{GIMBAL['start'][axis]}</initial_position></plugin>")
+        bridges.append(_bridge(topic, "float", "ROS_TO_GZ"))
+    joints = f"/{name}/gimbal/joint_states"
+    plugins.append(f'<plugin filename="gz-sim-joint-state-publisher-system" '
+                   f'name="gz::sim::systems::JointStatePublisher"><topic>{joints}</topic>'
+                   + "".join(f"<joint_name>gimbal_{a}_joint</joint_name>" for a in ("yaw", "roll", "pitch"))
+                   + "</plugin>")
+    bridges.append(_bridge(joints, "joints"))
+    return "".join(xml) + "".join(plugins), bridges
+
 
 def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
     """Return (``<model>`` SDF snippet, list of ros_gz_bridge entries)."""
@@ -243,7 +323,11 @@ def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
         ctrl = (f'<plugin filename="gz-sim-velocity-control-system" '
                 f'name="gz::sim::systems::VelocityControl">'
                 f"<topic>/{name}/cmd_vel</topic></plugin>")
-        return (f'<model name="{name}"><pose>{_pose(pose)}</pose>{base}{ctrl}{odom}</model>',
+        gimbal = ""
+        if spec.gimbal:
+            gimbal, b = _gimbal(name, spec)
+            bridges += b
+        return (f'<model name="{name}"><pose>{_pose(pose)}</pose>{base}{gimbal}{ctrl}{odom}</model>',
                 bridges)
 
     # ground robot: differential drive - two driven wheels mid-body plus two

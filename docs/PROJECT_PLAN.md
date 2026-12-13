@@ -72,7 +72,7 @@ Status key: ✅ done · 🟡 in progress · ⬜ not started
 | 1.1 | Parametric open-pit generator: 4×5 m benches, 70° faces, berm derived from the 40° overall slope, 10 m spiral ramp at 10 % grade with a 30° fill shoulder on its inner side | ✅ |
 | 1.2 | Site layout: haul road, ROM pad + stockpile (200 m from the pit exit), primary crusher + hopper, 80 m inclined conveyor, 80×80×5 m heap-leach pad + irrigation lines, staging area, gold-ore sample rocks | ✅ |
 | 1.3 | Named waypoint graph (`site_map.yaml`) with zone-aware edges (pit floor, ramp, surface, obstacle-checked) | ✅ |
-| 1.4 | Robot proxies for G1, A2, Go2, M350, UGV (+ FlyCart 30) with LiDAR/camera/IMU; world-frame odometry | ✅ |
+| 1.4 | Robot proxies for G1, A2, Go2, M350, UGV (+ FlyCart 30) with LiDAR/camera/IMU; world-frame odometry. M350: RGB camera + 3D LiDAR on a 3-axis gimbal commanded from ROS 2 (`/<name>/gimbal/<axis>/cmd_pos`) | ✅ |
 | 1.5 | ROS 2 bridge generated per robot, one namespace per robot | ✅ |
 | 1.6 | `robomining_interfaces`: `RobotStatus`, `TaskState`, `ExecuteTask` action | ✅ |
 | 1.7 | Robot agent (waypoint follower + timed task actions + heartbeat) | ✅ |
