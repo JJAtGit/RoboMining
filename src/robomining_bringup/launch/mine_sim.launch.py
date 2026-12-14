@@ -3,7 +3,7 @@
 ros2 launch robomining_bringup mine_sim.launch.py [gui:=false] [fleet:=...] [mission:=...]
                                                   [mine_params:=...] [run_mission:=true]
                                                   [legged:=true] [gait:=policy|model]
-                                                  [payload:=light|full]
+                                                  [payload:=light|full] [camera_view:=true]
 
 legged  true: the Go2, A2 and G1 are the real Unitree models and walk (see legged.py);
         false: they are wheeled stand-ins wearing the Unitree meshes
@@ -12,6 +12,9 @@ gait    walking controller for legged robots: policy (trained RL policy, falls b
 payload M350 gimbal camera + LiDAR: light (640x480 at 10 Hz, 180x16 rays to 100 m; the
         default) or full (1080p at 30 Hz, 360x32 rays to 250 m). Rendering the full spec
         stalls the sim, and the walking robots, the G1 above all, then tend to fall.
+camera_view
+        open a window (rqt_image_view) on each drone's gimbal camera: what the M350 is
+        looking at. Defaults to the value of gui.
 """
 import os
 import sys
@@ -28,6 +31,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from robomining_world.generate import generate
+from robomining_world.robots import ROBOT_TYPES
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from gz_env import clean_gz_env  # noqa: E402
@@ -86,6 +90,12 @@ def _setup(context, *args, **kwargs):
         actions += [gui, RegisterEventHandler(OnProcessExit(target_action=gui, on_exit=[LogInfo(
             msg="[robomining] Gazebo GUI exited; simulation and mission keep running (Ctrl-C to stop). "
                 "Reopen it with: gz sim -g")]))]
+    if lc("camera_view") == "true":
+        # one viewer per gimballed camera (the M350's): see what the drone is looking at
+        actions += [Node(package="rqt_image_view", executable="rqt_image_view", name=f"{r['name']}_camera_view",
+                         arguments=[f"/{r['name']}/camera/image"], output="log")
+                    for r in robots
+                    if any(k == "camera" for _, k, _ in ROBOT_TYPES[r["type"]].gimbal)]
     return actions
 
 
@@ -106,6 +116,8 @@ def generate_launch_description():
         DeclareLaunchArgument("payload", default_value="light", choices=["light", "full"],
                               description="M350 gimbal sensors: light render budget or full 1080p/250 m "
                                           "spec (full can make the walking robots fall)"),
+        DeclareLaunchArgument("camera_view", default_value=LaunchConfiguration("gui"),
+                              description="open a viewer on each drone's gimbal camera"),
         DeclareLaunchArgument("out_dir", default_value="~/.cache/robomining/open_pit"),
         # ROS Jazzy's vendored `gz` only knows its own subcommands; point it at the
         # system Gazebo Harmonic install so `gz sim` is found.

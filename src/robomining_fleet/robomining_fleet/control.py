@@ -68,17 +68,65 @@ def air_cmd(pose3, yaw, target, max_lin, max_ang, slow_radius=6.0):
     return vx, vy, vw[2], wz, dist
 
 
-def follow_point(drone, target, target_yaw, height, behind, far=10.0):
+def follow_point(drone, target, target_yaw, height, behind, far=10.0, swing=math.pi / 4):
     """Station for a drone following ``target`` (x, y, z): ``behind`` metres back along the
     target's heading and ``height`` metres above it. While the drone is more than ``far``
     metres from that station it keeps its altitude (never lower than the station), so it
-    crosses the pit rim high and only descends once it is over the target."""
-    gx = target[0] - behind * math.cos(target_yaw)
-    gy = target[1] - behind * math.sin(target_yaw)
+    crosses the pit rim high and only descends once it is over the target.
+
+    Within ``far`` of the target the drone never cuts across it to get behind (a close
+    follow would fly through the robot when it turns): if the drone's bearing from the
+    target is more than ``swing`` off the station's, the station moves at most ``swing``
+    round the target at the drone's current range (at least ``behind``), so the drone
+    circles round and only closes in once it is behind."""
+    want = target_yaw + math.pi
+    dx, dy = drone[0] - target[0], drone[1] - target[1]
+    rng = math.hypot(dx, dy)
+    radius, bearing = behind, want
+    if 0.1 < rng < far:
+        off = wrap(want - math.atan2(dy, dx))
+        if abs(off) > swing:
+            bearing = math.atan2(dy, dx) + math.copysign(swing, off)
+            radius = max(behind, rng)
+    gx = target[0] + radius * math.cos(bearing)
+    gy = target[1] + radius * math.sin(bearing)
     gz = target[2] + height
     if math.hypot(gx - drone[0], gy - drone[1]) > far:
         gz = max(gz, drone[2])
     return gx, gy, gz
+
+
+def feed_forward(cmd, yaw, vel, max_lin):
+    """Add a moving target's world-frame velocity ``vel`` (vx, vy, vz) to a body-frame
+    drone command ``cmd`` (vx, vy, vz) so the drone keeps pace instead of trailing its
+    station by speed / gain; the sum is capped at ``max_lin``."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    out = [cmd[0] + c * vel[0] + s * vel[1], cmd[1] - s * vel[0] + c * vel[1], cmd[2] + vel[2]]
+    n = math.sqrt(sum(v * v for v in out))
+    return tuple(v * max_lin / n for v in out) if n > max_lin else tuple(out)
+
+
+class VelocityEstimate:
+    """Smoothed velocity of a robot from its (position, time) reports. Reports can arrive
+    in bursts milliseconds apart, so the velocity is measured over at least ``baseline``
+    seconds and capped at ``max_speed``; a gap longer than ``max_gap`` resets it."""
+
+    def __init__(self, baseline=0.5, alpha=0.5, max_speed=2.0, max_gap=2.0):
+        self.baseline, self.alpha, self.max_speed, self.max_gap = baseline, alpha, max_speed, max_gap
+        self.last, self.vel = None, (0.0, 0.0, 0.0)
+
+    def update(self, pos, t):
+        if self.last is None or t - self.last[1] > self.max_gap:
+            self.last, self.vel = (tuple(pos), t), (0.0, 0.0, 0.0)
+        elif t - self.last[1] >= self.baseline:
+            dt = t - self.last[1]
+            raw = [(pos[i] - self.last[0][i]) / dt for i in range(3)]
+            n = math.sqrt(sum(r * r for r in raw))
+            if n > self.max_speed:
+                raw = [r * self.max_speed / n for r in raw]
+            self.vel = tuple(v + self.alpha * (r - v) for v, r in zip(self.vel, raw))
+            self.last = (tuple(pos), t)
+        return self.vel
 
 
 # the M350's gimbal limits (robomining_world.robots.GIMBAL): pitch is positive nose-down
@@ -97,7 +145,7 @@ def gimbal_aim(pose, yaw, target, min_dist=0.5):
     return gyaw, max(GIMBAL_PITCH[0], min(GIMBAL_PITCH[1], pitch))
 
 
-def face_cmd(pose, yaw, target, max_ang, min_dist=1.0):
+def face_cmd(pose, yaw, target, max_ang, min_dist=0.5):
     """Yaw rate turning a drone at ``pose`` to look at ``target`` (planar)."""
     dx, dy = target[0] - pose[0], target[1] - pose[1]
     if math.hypot(dx, dy) < min_dist:

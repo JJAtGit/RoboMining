@@ -106,6 +106,13 @@ GIMBAL = {
 # the default "light" profile keeps the L2/H20T field of view but renders at the cost of
 # the M350's earlier fixed sensors, with which the fleet walked reliably.
 #   camera: (rate Hz, width, height)   lidar: (horizontal rays, vertical rays, range m)
+# Drones fly by velocity control with gravity off and never need to touch anything. Their
+# collision shapes are kept (for sensors and inertia tools) but collide with nothing: a
+# drone flying low over the terrain mesh otherwise makes the physics test box-vs-mesh
+# contacts every step and the sim slows to a third of real time, and a close follow could
+# knock the robot it follows over.
+NO_CONTACT = "<surface><contact><collide_bitmask>0x0</collide_bitmask></contact></surface>"
+
 PAYLOADS = {
     "light": {"camera": (10, 640, 480), "lidar": (180, 16, 100.0)},
     "full": {"camera": (30, 1920, 1080), "lidar": (360, 32, 250.0)},
@@ -244,7 +251,7 @@ def _gimbal(name: str, spec: RobotSpec, payload: str = "light") -> tuple[str, li
         if axis == "pitch":   # the sensor head
             body = (_inertial(m, GIMBAL["head"])
                     + f'<collision name="col"><geometry><box><size>{hx} {hy} {hz}</size></box>'
-                    f"</geometry></collision>"
+                    f"</geometry>{NO_CONTACT}</collision>"
                     f'<visual name="vis"><geometry><box><size>{hx} {hy} {hz}</size></box></geometry>'
                     f"{grey}</visual>"
                     + "".join(
@@ -327,7 +334,7 @@ def robot_sdf(name: str, rtype: str, pose: tuple, payload: str = "light") -> tup
     if spec.kind == "air":
         base = (f'<link name="base_link"><gravity>0</gravity>{_inertial(spec.mass, spec.body)}'
                 f'<collision name="col"><geometry><box><size>{bx} {by} {bz}</size></box>'
-                f"</geometry></collision>"
+                f"</geometry>{NO_CONTACT}</collision>"
                 f'<visual name="vis"><geometry><box><size>{bx} {by} {bz * 0.4:.3f}</size></box>'
                 f"</geometry>{_material(spec.color)}</visual>"
                 + "".join(

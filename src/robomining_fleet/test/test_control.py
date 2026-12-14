@@ -49,6 +49,41 @@ def test_follow_point_behind_and_above():
     assert face_cmd((0.0, 0.0), 0.0, (0.2, 0.0), 1.0) == 0.0      # right underneath: hold yaw
 
 
+
+def test_close_follow_circles_round_instead_of_cutting_through():
+    from robomining_fleet.control import follow_point
+    # 1 m behind and 1 m above a target at the origin heading +x
+    assert follow_point((-1.0, 0.0, 1.0), (0.0, 0.0, 0.0), 0.0, 1.0, 1.0) == pytest.approx((-1.0, 0.0, 1.0))
+    # the target turns round, so the station is on its far side: the drone steps 45 degrees
+    # round at its range instead of flying straight through it
+    gx, gy, gz = follow_point((-1.0, 0.0, 1.0), (0.0, 0.0, 0.0), math.pi, 1.0, 1.0)
+    assert math.hypot(gx, gy) == pytest.approx(1.0) and abs(math.atan2(gy, gx)) == pytest.approx(3 * math.pi / 4)
+    # walking the drone round that way always keeps it 1 m from the target and ends behind it
+    x, y = -1.0, 0.0
+    for _ in range(20):
+        gx, gy, _ = follow_point((x, y, 1.0), (0.0, 0.0, 0.0), math.pi, 1.0, 1.0)
+        assert math.hypot(gx, gy) >= 1.0 - 1e-9
+        x, y = x + 0.5 * (gx - x), y + 0.5 * (gy - y)
+    assert (x, y) == pytest.approx((1.0, 0.0), abs=0.05)
+    # in front of the target at 6 m: circle at 6 m rather than come straight in
+    gx, gy, _ = follow_point((6.0, 0.0, 1.0), (0.0, 0.0, 0.0), 0.0, 1.0, 1.0)
+    assert math.hypot(gx, gy) == pytest.approx(6.0)
+
+
+def test_follow_keeps_pace_with_a_moving_target():
+    from robomining_fleet.control import VelocityEstimate, feed_forward
+    est = VelocityEstimate(alpha=1.0)
+    est.update((0.0, 0.0, 0.0), 10.0)
+    assert est.update((0.1, 0.0, 0.0), 10.005) == (0.0, 0.0, 0.0)               # burst: too soon to tell
+    assert est.update((0.3, 0.0, 0.0), 10.5) == pytest.approx((0.6, 0.0, 0.0))
+    assert est.update((0.3, 0.0, 0.0), 10.6) == pytest.approx((0.6, 0.0, 0.0))  # held between updates
+    assert est.update((5.0, 0.0, 0.0), 11.0) == pytest.approx((2.0, 0.0, 0.0))  # capped (a jump)
+    assert est.update((9.0, 0.0, 0.0), 15.0) == (0.0, 0.0, 0.0)                  # stale gap: reset
+    # target walking +x at 0.6 m/s, drone facing +y: that is -x in the drone's body frame
+    assert feed_forward((0.0, 0.0, 0.0), math.pi / 2, (0.6, 0.0, 0.0), 8.0) == pytest.approx((0.0, -0.6, 0.0))
+    vx, vy, vz = feed_forward((8.0, 0.0, 0.0), 0.0, (0.0, 8.0, 0.0), 8.0)          # capped
+    assert math.hypot(vx, vy) == pytest.approx(8.0)
+
 def test_ground_speed_fades_in_as_heading_lines_up():
     # heading errors just inside the turn-on-the-spot limit: no jump to a fast arc
     speeds = [ground_cmd((0, 0, 0), (10 * math.cos(e), 10 * math.sin(e)), 1.0, 1.0)[0]

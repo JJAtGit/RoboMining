@@ -32,8 +32,8 @@ from std_msgs.msg import Float64, String
 from robomining_interfaces.action import ExecuteTask
 from robomining_interfaces.msg import RobotStatus
 
-from .control import (GIMBAL_NADIR, air_cmd, face_cmd, follow_point, following_speed, gimbal_aim,
-                      ground_cmd, yaw_from_quat)
+from .control import (GIMBAL_NADIR, VelocityEstimate, air_cmd, face_cmd, feed_forward, follow_point,
+                      following_speed, gimbal_aim, ground_cmd, yaw_from_quat)
 
 
 class RobotAgent(Node):
@@ -61,7 +61,7 @@ class RobotAgent(Node):
                             for a in ("yaw", "pitch")}
         self.create_subscription(Odometry, "odom", self._on_odom, 10, callback_group=cb)
         self.others: dict[str, tuple] = {}  # robot_id -> (x, y, monotonic time) of moving ground robots
-        self.poses: dict[str, tuple] = {}   # robot_id -> ((x, y, z), yaw, monotonic time) of every robot
+        self.poses: dict[str, tuple] = {}   # robot_id -> ((x, y, z), yaw, monotonic time, sim stamp) of every robot
         self.create_subscription(RobotStatus, "/fleet/status", self._on_status, 50, callback_group=cb)
         self.create_timer(0.2, self._publish_status, callback_group=cb)
         self._server = ActionServer(
@@ -82,7 +82,9 @@ class RobotAgent(Node):
         p, q = msg.pose.position, msg.pose.orientation
         with self._lock:
             if msg.state != "OFFLINE":
-                self.poses[msg.robot_id] = ((p.x, p.y, p.z), yaw_from_quat(q.x, q.y, q.z, q.w), time.monotonic())
+                stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9   # sim time
+                self.poses[msg.robot_id] = ((p.x, p.y, p.z), yaw_from_quat(q.x, q.y, q.z, q.w), time.monotonic(),
+                                            stamp)
             if msg.kind == "ground" and msg.state == "BUSY":
                 self.others[msg.robot_id] = (msg.pose.position.x, msg.pose.position.y, time.monotonic())
             else:
@@ -253,6 +255,7 @@ class RobotAgent(Node):
                                f"{g.follow_behind:.0f} m behind")
         fb.phase = "FOLLOWING"
         last_fb = 0.0
+        tvel = VelocityEstimate()
         while rclpy.ok():
             if goal_handle.is_cancel_requested:
                 return False, "cancelled"
@@ -264,9 +267,11 @@ class RobotAgent(Node):
                 time.sleep(0.1)
                 continue
             (x, y, z), yaw = pose
-            txyz, tyaw, _ = tp
+            txyz, tyaw, _, tstamp = tp   # the speed estimate uses sim time: the sim may run slow
             station = follow_point((x, y, z), txyz, tyaw, g.follow_height, g.follow_behind)
             vx, vy, vz, _, dist = air_cmd((x, y, z), yaw, station, self.max_lin, self.max_ang)
+            # keep pace with the target rather than trailing its station
+            vx, vy, vz = feed_forward((vx, vy, vz), yaw, tvel.update(txyz, tstamp), self.max_lin)
             cmd = Twist()
             cmd.linear.x, cmd.linear.y, cmd.linear.z = vx, vy, vz
             cmd.angular.z = face_cmd((x, y), yaw, txyz, self.max_ang)  # keep the target in view

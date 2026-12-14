@@ -24,16 +24,17 @@ and all unit tests pass. Next up: RViz fleet visualisation and physical sample t
 ## The mine
 
 Generated from [`mine_params.yaml`](src/robomining_world/config/mine_params.yaml), which uses
-the pre-feasibility parameters from the brief:
+the pre-feasibility parameters from the brief. The pit and plant are scaled down so
+the demo mission finishes in about 10 minutes:
 
 | Feature | Value |
 |---|---|
-| Benches | 4 × 5 m (20 m deep), 70° faces, 4.1 m berms (derived from the overall slope) |
+| Benches | 2 × 5 m (10 m deep), 70° faces, 4.1 m berms (derived from the overall slope) |
 | Overall pit slope | 40° (design range 30–45°) |
-| Haul ramp | 10 m wide, 10 % grade, ~200 m spiral from rim to floor, 30° fill shoulder on the inner side |
-| Pit | 30 m floor radius, 53.8 m rim radius |
-| ROM pad | 60 × 40 m, 200 m from the pit exit, with stockpile |
-| Plant | Primary crusher + hopper, 80 m inclined conveyor, 80 × 80 × 5 m heap-leach pad with irrigation lines |
+| Haul ramp | 10 m wide, 12.5 % grade, 80 m spiral from rim to floor, 45° fill shoulder on the inner side |
+| Pit | 20 m floor radius, 31.9 m rim radius |
+| ROM pad | 40 × 30 m, 70 m from the pit exit, with stockpile |
+| Plant | Primary crusher + hopper, 40 m inclined conveyor, 50 × 50 × 5 m heap-leach pad with irrigation lines |
 | Ore samples | Gold-coloured rocks with orange marker poles on the pit floor |
 
 ## Workspace layout
@@ -165,6 +166,17 @@ ros2 topic pub --once /m350_survey/gimbal/pitch/cmd_pos std_msgs/msg/Float64 "{d
 | roll | `/m350_survey/gimbal/roll/cmd_pos` | ±45° |
 | pitch | `/m350_survey/gimbal/pitch/cmd_pos` | −30° (up) to +90° (nadir); 0 is level |
 
+**Seeing what the camera sees.** With the GUI on, the launch also opens an
+`rqt_image_view` window on `/m350_survey/camera/image` (turn it off with `camera_view:=false`). To open
+one by hand, for example after closing it or alongside a headless run:
+
+```bash
+ros2 run rqt_image_view rqt_image_view /m350_survey/camera/image
+```
+
+In the Gazebo GUI you can also add an *Image Display* panel (⋮ menu → Image Display) and pick
+`/m350_survey/camera/image`.
+
 The joint angles are on `/m350_survey/gimbal/joint_states`. The images are on
 `/m350_survey/camera/image` and the point clouds on `/m350_survey/lidar/points`. The drone
 body stays level in flight, so the gimbal needs no stabilisation. During a `follow` task the drone's
@@ -245,11 +257,16 @@ The base velocity comes from Gazebo's odometry plugin, which gives the true valu
 would need a state estimator.
 
 **In the mine** (`legged:=true`, the default), the full mission runs to *MISSION COMPLETE,
-14/14 tasks* with the G1, A2 and Go2 walking alongside the drone and the wheeled hauler: the G1
-walks down the ramp for both ore samples, scooping and carrying each one with its arms, and back up
-to park, while the drone follows it 12 m up and 5 m back (mean 4.5 m behind, 12.6 m above) and ends
-the follow when it parks (1288 s sim). Worst tilts: G1 24° for half a second (a stumble it recovered
-from), A2 14°, Go2 13°.
+12/12 tasks* in about 530 s of sim time, with the G1, A2 and Go2 walking alongside the drone and the
+wheeled hauler. The G1 walks down the ramp for the ore sample, scooping and carrying it with its
+arms, and back up to park. The drone follows it 1 m behind and 1 m above (median 1.1 m behind) and
+ends the follow when it parks. Worst tilts: G1 10.5°, A2 5.5°, Go2 17°.
+
+Wall-clock time is longer than sim time: on the test laptop that run took about 16 minutes. The sim
+runs at real time except while the G1 walks the sloped ramp, where the physics engine's foot/terrain
+contact checks max out a core and it slows to 0.3–0.6× real time. Switching DART to Bullet
+collision restores real time but the G1 falls; ODE collision, the PGS solver and coarser or finer
+terrain meshes did not help.
 
 Measured in headless Gazebo runs (command → measured):
 
@@ -282,20 +299,26 @@ slot is entered by its own approach lane. Through-traffic is routed around the l
 moving robots never pass between parked ones. Slots are set in
 [`fleet.yaml`](src/robomining_bringup/config/fleet.yaml), or assigned in order when left out.
 
-1. **survey_pit**: the M350 flies a lawn-mower pattern over the pit at 35 m.
-2. **patrol_rom_pad**: two loops of the ROM pad corners (A2 or Go2).
-3. **inspect_plant**: crusher feed, conveyor and leach pad with a dwell at each point.
-4. **sample_1 / sample_2**: the G1 walks to an ore sample, collects it and places it at the pit-floor drop zone.
+The mission is sized to finish in about 10 minutes. The G1's walk down the ramp and back
+(about 280 m at 0.6 m/s) is the longest job, so the other robots' jobs are kept shorter than
+that, and the Go2 and A2 are pinned to theirs with `params.robot`.
+
+1. **survey_pit**: the M350 flies a lawn-mower pattern over the pit at 30 m.
+2. **patrol_rom_pad**: one loop of the ROM pad corners (Go2), then **inspect_leach_pad**: a check at its south-west corner.
+3. **inspect_plant**: crusher feed and two points along the conveyor, with a dwell at each (A2).
+4. **sample_1**: the G1 walks down to an ore sample, collects it and places it at the pit-floor drop zone.
    It uses its arms: to collect it reaches down in front and scoops twice, then carries the sample
    in front of its chest down to the drop zone, where it holds it out and tips it in.
    The arm gestures are scripted (`unitree_locomotion/gestures.py`); the walking policy keeps
    the legs balancing underneath.
-5. **follow_g1**: after its survey the M350 follows the G1 at 12 m above and 5 m behind,
+5. **follow_g1**: after its survey the M350 follows the G1 1 m behind it and 1 m above it
+   (heights are measured from the G1's pelvis, so the drone flies about 1.8 m off the ground, roughly half a metre over its head),
    turning to face it and aiming its gimbal camera at it, until the G1 has parked again.
    The gimbal then returns to nadir. It crosses the pit rim at altitude and
-   only descends once it is over the G1. Any mission can use `type: follow` with
+   only descends once it is over the G1. When the G1 turns, the drone circles round it at
+   its current range rather than cutting across it. Any mission can use `type: follow` with
    `params: {target: <robot>, height: <m>, behind: <m>}`.
-6. **haul_1 / haul_2**: each depends on its sample. The UGV drives down the ramp, loads, climbs back out and dumps on the ROM pad.
+6. **haul_1**: depends on the sample. The UGV drives down the ramp, loads, climbs back out and dumps on the ROM pad.
 
 **Ramp traffic keeps right.** Ground robots on the two-way haul ramp drive a quarter of the
 ramp width (2.5 m) right of its centreline, so traffic going up and coming down never meets

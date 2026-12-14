@@ -69,8 +69,8 @@ Status key: ✅ done · 🟡 in progress · ⬜ not started
 
 | # | Deliverable | Status |
 |---|---|---|
-| 1.1 | Parametric open-pit generator: 4×5 m benches, 70° faces, berm derived from the 40° overall slope, 10 m spiral ramp at 10 % grade with a 30° fill shoulder on its inner side | ✅ |
-| 1.2 | Site layout: haul road, ROM pad + stockpile (200 m from the pit exit), primary crusher + hopper, 80 m inclined conveyor, 80×80×5 m heap-leach pad + irrigation lines, staging area, gold-ore sample rocks | ✅ |
+| 1.1 | Parametric open-pit generator: 5 m benches (2 in the demo, 10 m deep), 70° faces, berm derived from the 40° overall slope, 10 m spiral ramp (12.5 % grade in the demo) with a 45° fill shoulder on its inner side | ✅ |
+| 1.2 | Site layout: haul road, ROM pad + stockpile, primary crusher + hopper, inclined conveyor, 5 m heap-leach pad + irrigation lines, staging area, gold-ore sample rocks. All sizes are parameters; the demo uses a compact plant (ROM pad 70 m from the pit exit, 40 m conveyor, 50×50 m pad) so the mission fits in ~10 min | ✅ |
 | 1.3 | Named waypoint graph (`site_map.yaml`) with zone-aware edges (pit floor, ramp, surface, obstacle-checked) | ✅ |
 | 1.4 | Robot proxies for G1, A2, Go2, M350, UGV (+ FlyCart 30) with LiDAR/camera/IMU; world-frame odometry. M350: RGB camera + 3D LiDAR on a 3-axis gimbal commanded from ROS 2 (`/<name>/gimbal/<axis>/cmd_pos`); `payload:=light` (default) renders it cheaply enough for the walking robots, `full` is the 1080p/250 m spec | ✅ |
 | 1.5 | ROS 2 bridge generated per robot, one namespace per robot | ✅ |
@@ -101,7 +101,7 @@ mission to `MISSION COMPLETE` with every robot moving on real terrain.
 |---|------|--------|
 | 3.1 | Import the official Unitree `go2/a2/g1` descriptions from unitree_ros (pinned commit) as ROS 2 `ament_cmake` packages; `gz_ros2_control` with effort interfaces, JTC (PD) + inactive effort controller, IMU, stand pose; `unitree_gz.launch.py` | ✅ all three stand and follow trajectories in Gazebo (G1 on the fixed rig) |
 | 3.2 | Locomotion: RL velocity policies trained in Isaac Lab (`isaac/`), exported to numpy and run by `unitree_locomotion`'s `policy` node on `cmd_vel` (the model-based trot / ZMP walkers remain as `gait:=model`) | ✅ Go2 and A2 to 1 m/s in all directions, G1 to 0.6 m/s with turns on the spot and side-steps; no falls in repeated Gazebo test sequences |
-| 3.3 | Swap the stand-ins in the mine for the real models once they walk; keep the topic contract (`/<name>/cmd_vel`, `/<name>/odom`) | ✅ `legged:=true` (default): the Go2, A2 and G1 walk the mine on their policies, spawned on a release gantry; ramp traffic keeps right and keeps its distance. Full mission: **MISSION COMPLETE, 14/14 tasks** (1288 s sim, G1 stride policy, arm gestures at both samples, drone following the G1); worst tilt G1 24° (one recovered stumble), A2 14°, Go2 13° |
+| 3.3 | Swap the stand-ins in the mine for the real models once they walk; keep the topic contract (`/<name>/cmd_vel`, `/<name>/odom`) | ✅ `legged:=true` (default): the Go2, A2 and G1 walk the mine on their policies, spawned on a release gantry; ramp traffic keeps right and keeps its distance. Demo mission shortened to fit ~10 min sim (10 m pit, compact plant, one sample and haul): **MISSION COMPLETE, 12/12 tasks** (~530 s sim, ~16 min wall on the laptop: the sim slows to 0.3–0.6× while the G1 is on the ramp), drone following the G1 1 m behind and 1 m above; worst tilt G1 10.5°, A2 5.5°, Go2 17° |
 * PX4/ArduPilot SITL or a multicopter motor model for the M350 / FlyCart.
 * Nav2 per robot (costmaps from LiDAR) to replace straight-line waypoint following.
 * Validate the 45° slope and grasping limits conservatively (sim-to-real gap, per the brief).

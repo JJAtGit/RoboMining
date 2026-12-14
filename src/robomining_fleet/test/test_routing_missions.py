@@ -14,7 +14,7 @@ def test_pit_floor_to_rom_goes_up_the_ramp(site_map):
     assert i < j
     ramp_z = [g.xyz(n)[2] for n in path[i:j + 1]]
     assert ramp_z == sorted(ramp_z)  # monotonic climb
-    assert d > 200
+    assert d > 100
 
 
 def test_every_node_reachable(site_map):

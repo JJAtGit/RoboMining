@@ -8,6 +8,7 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>rqt_image_view</exec_depend>
   <exec_depend>robomining_world</exec_depend>
   <exec_depend>robomining_fleet</exec_depend>
   <exec_depend>ros_gz_sim</exec_depend>

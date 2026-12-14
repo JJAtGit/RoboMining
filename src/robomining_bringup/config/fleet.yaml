@@ -29,7 +29,7 @@ robots:
 
   - name: g1_01
     type: g1                # Unitree G1 EDU - manipulation / ore sampling
-    spawn: {node: park_7, yaw_deg: 90}
+    spawn: {node: park_5, yaw_deg: 90}   # the slot nearest the ramp: it walks furthest
 
   # Optional heavy-lift drone (DJI FlyCart 30). Uncomment to add it.
   # - name: flycart_01

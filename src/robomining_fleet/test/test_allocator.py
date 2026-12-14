@@ -1,12 +1,14 @@
 import math
 
+import pytest
+
 from robomining_fleet.allocator import (ACTIVE, BLOCKED, FAILED, PENDING, SUCCEEDED, RobotInfo,
                                         TaskBook, allocate)
 from robomining_fleet.missions import plan_for
 from robomining_fleet.routing import SiteGraph
 
 
-HOMES = {"m350": "park_1", "a2": "park_2", "go2": "park_3", "ugv": "park_6", "g1": "park_7"}
+HOMES = {"m350": "park_1", "a2": "park_2", "go2": "park_3", "ugv": "park_6", "g1": "park_5"}
 
 
 def fleet(site_map=None):
@@ -22,6 +24,18 @@ def fleet(site_map=None):
     }
 
 
+@pytest.fixture
+def mission(mission):
+    """The demo mission with its pinned robots renamed to this test fleet's short ids."""
+    short = {"go2_scout": "go2", "a2_patrol": "a2", "g1_01": "g1", "ugv_hauler_01": "ugv", "m350_survey": "m350"}
+    for t in mission["tasks"]:
+        p = t.get("params", {})
+        for k in ("robot", "target"):
+            if k in p:
+                p[k] = short.get(p[k], p[k])
+    return mission
+
+
 def cost_fn(graph):
     return lambda task, r: plan_for(task, graph, r.kind, r.pose).cost
 
@@ -32,9 +46,8 @@ def test_demo_mission_first_round(site_map, mission):
     out = dict(allocate(book, fleet(site_map), cost_fn(g)))
     assert out["survey_pit"] == "m350"
     assert out["sample_1"] == "g1"
-    assert {out["patrol_rom_pad"], out["inspect_plant"]} == {"a2", "go2"}
+    assert out["patrol_rom_pad"] == "go2" and out["inspect_plant"] == "a2"   # pinned
     assert "haul_1" not in out and book.tasks["haul_1"].state == BLOCKED
-    assert "sample_2" not in out  # g1 already busy
 
 
 def test_dependency_unblocks_after_success(site_map, mission):
@@ -46,7 +59,6 @@ def test_dependency_unblocks_after_success(site_map, mission):
     robots["g1"].state = "IDLE"
     out = dict(allocate(book, robots, cost_fn(g)))
     assert out.get("haul_1") == "ugv"
-    assert out.get("sample_2") == "g1"
 
 
 def test_failure_retries_then_propagates(site_map, mission):
@@ -116,9 +128,9 @@ def test_home_trip_rearmed_when_retry_needs_robot_again(site_map, mission):
     robots = fleet(site_map)
     finish_all_work(book)
     book.tasks["return_home_g1"].state = SUCCEEDED
-    book.tasks["sample_2"].state = PENDING          # e.g. a retry came back
+    book.tasks["sample_1"].state = PENDING          # e.g. a retry came back
     out = dict(allocate(book, robots, cost_fn(g)))
-    assert out.get("sample_2") == "g1"
+    assert out.get("sample_1") == "g1"
     assert book.tasks["return_home_g1"].state == PENDING
 
 

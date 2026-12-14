@@ -74,8 +74,7 @@ def test_pit_floor_legs_have_flat_corridor(tmp_path):
 
     r = generate(PARAMS, FLEET, str(tmp_path))
     site = yaml.safe_load(open(r["site_map"]))
-    p = PitParams(**{k: v for k, v in site["pit"].items() if k in PitParams.__dataclass_fields__})
-    xs, ys, Z = heightfield(p)
+    xs, ys, Z = heightfield(r["pit"])
     floor_z = site["nodes"]["pit_floor_center"]["xyz"][2]
 
     def z_at(x, y):
