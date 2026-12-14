@@ -168,7 +168,8 @@ def resolve_fleet(fleet_cfg: dict, layout: SiteLayout, legged: bool = False) -> 
 
 
 def build_world(pit: PitParams, layout: SiteLayout, robots: list[dict], out_dir: str,
-                world_name: str = "open_pit_mine", step: float | None = None) -> dict:
+                world_name: str = "open_pit_mine", step: float | None = None,
+                payload: str = "light") -> dict:
     """``step``: physics step (s). Default 4 ms, or 1 ms when there are walking robots: their
     joint PD runs once per step and the model-based walker's G1 ankle gains need 1 ms. The
     RL policy gains are stable at 2 ms (mine_sim.launch.py passes that with gait:=policy)."""
@@ -192,7 +193,7 @@ def build_world(pit: PitParams, layout: SiteLayout, robots: list[dict], out_dir:
             sensors, b = legged_sensors(r["name"], r["type"])
             legged[r["name"]] = sensors
         else:
-            xml, b = robot_sdf(r["name"], r["type"], tuple(r["pose"]))
+            xml, b = robot_sdf(r["name"], r["type"], tuple(r["pose"]), payload)
             robot_xml.append(xml)
         bridges += b
     if step is None:

@@ -99,6 +99,18 @@ GIMBAL = {
     "i_max": 0.05,                      # N m
 }
 
+# How the gimbal sensors are rendered (launch argument ``payload``). Gazebo pauses the
+# physics while it renders, then runs faster than real time to catch up; the walking
+# robots' policies run outside Gazebo over ROS and miss steps in those bursts. With the
+# full spec the G1 fell in every test in the legged mine (and the A2/Go2 sometimes), so
+# the default "light" profile keeps the L2/H20T field of view but renders at the cost of
+# the M350's earlier fixed sensors, with which the fleet walked reliably.
+#   camera: (rate Hz, width, height)   lidar: (horizontal rays, vertical rays, range m)
+PAYLOADS = {
+    "light": {"camera": (10, 640, 480), "lidar": (180, 16, 100.0)},
+    "full": {"camera": (30, 1920, 1080), "lidar": (360, 32, 250.0)},
+}
+
 # legged robots: real Unitree models, walking (see module docstring)
 LEGGED_TYPES = ("go2", "a2", "g1")
 # speed caps when walking (m/s, rad/s): the policies were trained up to 1 m/s and 1 rad/s
@@ -169,7 +181,7 @@ def _pose(p):
     return " ".join(f"{v:.4f}" for v in p)
 
 
-def _sensor(name, robot, kind, sname, pose):
+def _sensor(name, robot, kind, sname, pose, payload="light"):
     t = f"/{robot}/{sname}"
     frame = f"<gz_frame_id>{robot}/{sname}</gz_frame_id>"
     if kind == "imu":
@@ -184,8 +196,9 @@ def _sensor(name, robot, kind, sname, pose):
             h, v = (540, -2.36, 2.36), (1, 0.0, 0.0)
         elif kind == "lidar_down":  # downward survey scanner (L1-style, 70 deg swath)
             h, v, rng = (200, -0.61, 0.61), (16, -0.06, 0.06), (0.2, 100.0, 0.01)
-        else:  # gimbal LiDAR (L2-style): 70 x 75 deg field of view, 250 m
-            h, v, rng = (360, -0.6108, 0.6108), (32, -0.6545, 0.6545), (0.5, 250.0, 0.02)
+        else:  # gimbal LiDAR (L2-style): 70 x 75 deg field of view
+            nh, nv, rmax = PAYLOADS[payload]["lidar"]
+            h, v, rng = (nh, -0.6108, 0.6108), (nv, -0.6545, 0.6545), (0.5, rmax, 0.02)
         xml = (f'<sensor name="{sname}" type="gpu_lidar"><pose>{_pose(pose)}</pose>'
                f"<always_on>1</always_on><update_rate>10</update_rate><visualize>0</visualize>"
                f"<topic>{t}</topic>{frame}<lidar><scan>"
@@ -200,8 +213,9 @@ def _sensor(name, robot, kind, sname, pose):
             bridges.append(_bridge(f"{t}/points", "points"))
         return xml, bridges
     if kind in ("camera", "camera_down", "camera_gimbal"):
-        # gimbal camera (H20T-style wide camera): 1080p at 30 Hz, ~70 deg
-        rate, fov, w, hgt = (30, 1.2217, 1920, 1080) if kind == "camera_gimbal" else (10, 1.2, 640, 480)
+        # gimbal camera (H20T-style wide camera, ~70 deg): resolution from the payload profile
+        rate, fov, w, hgt = ((*PAYLOADS[payload]["camera"][:1], 1.2217, *PAYLOADS[payload]["camera"][1:])
+                             if kind == "camera_gimbal" else (10, 1.2, 640, 480))
         xml = (f'<sensor name="{sname}" type="camera"><pose>{_pose(pose)}</pose>'
                f"<always_on>1</always_on><update_rate>{rate}</update_rate>"
                f"<topic>{t}/image</topic>{frame}<camera>"
@@ -215,7 +229,7 @@ def _sensor(name, robot, kind, sname, pose):
 
 # --------------------------------------------------------------- builders
 
-def _gimbal(name: str, spec: RobotSpec) -> tuple[str, list]:
+def _gimbal(name: str, spec: RobotSpec, payload: str = "light") -> tuple[str, list]:
     """Links, joints and plugins of the 3-axis gimbal carrying ``spec.gimbal``'s sensors."""
     xml, plugins, bridges = [], [], []
     hx, hy, hz = GIMBAL["head"]
@@ -239,7 +253,7 @@ def _gimbal(name: str, spec: RobotSpec) -> tuple[str, list]:
                         f"</geometry>{_material((0.02, 0.02, 0.05))}</visual>"
                         for i, y in enumerate((0.02, -0.02))))
             for kind, sname, spose in spec.gimbal:
-                x, b = _sensor(name, name, kind, sname, spose)
+                x, b = _sensor(name, name, kind, sname, spose, payload)
                 body += x
                 bridges += b
         else:                 # a motor arm: small cylinder along the axis below
@@ -271,8 +285,11 @@ def _gimbal(name: str, spec: RobotSpec) -> tuple[str, list]:
     return "".join(xml) + "".join(plugins), bridges
 
 
-def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
-    """Return (``<model>`` SDF snippet, list of ros_gz_bridge entries)."""
+def robot_sdf(name: str, rtype: str, pose: tuple, payload: str = "light") -> tuple[str, list]:
+    """Return (``<model>`` SDF snippet, list of ros_gz_bridge entries). ``payload``: the
+    gimbal sensors' render profile (``PAYLOADS``)."""
+    if payload not in PAYLOADS:
+        raise ValueError(f"payload must be one of {sorted(PAYLOADS)}, not {payload!r}")
     spec = ROBOT_TYPES[rtype]
     bx, by, bz = spec.body
     sensors_xml, bridges = [], []
@@ -325,7 +342,7 @@ def robot_sdf(name: str, rtype: str, pose: tuple) -> tuple[str, list]:
                 f"<topic>/{name}/cmd_vel</topic></plugin>")
         gimbal = ""
         if spec.gimbal:
-            gimbal, b = _gimbal(name, spec)
+            gimbal, b = _gimbal(name, spec, payload)
             bridges += b
         return (f'<model name="{name}"><pose>{_pose(pose)}</pose>{base}{gimbal}{ctrl}{odom}</model>',
                 bridges)

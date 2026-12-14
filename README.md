@@ -149,8 +149,8 @@ frame), `/<robot>/imu`, `/<robot>/lidar` (+ `/points`), `/<robot>/camera/image` 
 
 ### M350 gimbal payload
 
-The M350 carries a Zenmuse L2/H20T-style payload: an RGB camera (1920×1080, 70°) and a 3D
-LiDAR (360×32 beams, 70°×75°, 250 m) side by side on a 3-axis gimbal under the nose. The
+The M350 carries a Zenmuse L2/H20T-style payload: an RGB camera (70° field of view) and a 3D
+LiDAR (70°×75°) side by side on a 3-axis gimbal under the nose. The
 gimbal is a yaw → roll → pitch joint chain, with one Gazebo `JointPositionController` per
 axis. It starts pointing straight down (nadir) for surveying. Point it from ROS 2 in radians,
 relative to the drone body:
@@ -169,9 +169,19 @@ The joint angles are on `/m350_survey/gimbal/joint_states`. The images are on
 `/m350_survey/camera/image` and the point clouds on `/m350_survey/lidar/points`. The drone
 body stays level in flight, so the gimbal needs no stabilisation. During a `follow` task the drone's
 agent aims the gimbal at the target itself (overriding manual commands), and points it back
-down when the task ends. Gazebo renders the sensors
-as fast as the GPU allows: on the RTX 5060 test machine that was about 12–15 Hz for the
-camera (set to 30) and 4–5 Hz for the LiDAR (set to 10), with the sim still at real time.
+down when the task ends.
+
+The `payload` launch argument sets how detailed the sensors are:
+
+| `payload:=` | Camera | LiDAR |
+|---|---|---|
+| `light` (default) | 640×480 at 10 Hz | 180×16 rays to 100 m, 10 Hz |
+| `full` | 1920×1080 at 30 Hz | 360×32 rays to 250 m, 10 Hz |
+
+Use `full` only without the walking robots (`legged:=false`). Gazebo pauses the physics
+while it renders the sensors, then runs faster than real time to catch up. The walking
+policies run outside Gazebo over ROS and can't keep up with those bursts. With `full`, the G1
+fell about 15 s into every test, while with `light` the fleet walked as reliably as before.
 
 ### Official Unitree models (Go2, A2, G1)
 
@@ -322,6 +332,11 @@ python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/unitre
 
 ## Troubleshooting
 
+* **A walking robot falls over (the G1 ends up on its back).** The walking policies run over
+  ROS outside Gazebo and need the sim to step evenly. Heavy sensor rendering, such as
+  `payload:=full`, or a heavily loaded machine (for example two sims at once) makes Gazebo
+  step unevenly, and the G1 is the first to fall. Use the default `payload:=light` and run one
+  sim at a time.
 * **`gz sim` says "I cannot find any available 'gz' command".** ROS Jazzy ships a vendored
   `gz` (`/opt/ros/jazzy/opt/gz_tools_vendor/bin/gz`) that is first in `PATH` after sourcing ROS
   and only knows `log`, `msg` and `param`. Point it at the system Gazebo Harmonic install:

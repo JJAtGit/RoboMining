@@ -22,7 +22,7 @@ from .world_builder import build_world, resolve_fleet
 
 
 def generate(mine_params: str, fleet: str, out_dir: str, world_name: str = "open_pit_mine",
-             legged: bool = False, step: float | None = None) -> dict:
+             legged: bool = False, step: float | None = None, payload: str = "light") -> dict:
     with open(mine_params) as f:
         cfg = yaml.safe_load(f)
     with open(fleet) as f:
@@ -31,7 +31,7 @@ def generate(mine_params: str, fleet: str, out_dir: str, world_name: str = "open
     pit.validate()
     layout = SiteLayout(pit, SiteParams.from_dict(cfg.get("site", {}))).build()
     robots = resolve_fleet(fleet_cfg, layout, legged)
-    res = build_world(pit, layout, robots, out_dir, world_name, step)
+    res = build_world(pit, layout, robots, out_dir, world_name, step, payload)
 
     site_map = layout.to_site_map()
     site_map["world_name"] = world_name
@@ -60,8 +60,10 @@ def main(argv=None) -> int:
     ap.add_argument("--out-dir", default=os.path.expanduser("~/.cache/robomining/open_pit"))
     ap.add_argument("--world-name", default="open_pit_mine")
     ap.add_argument("--legged", action="store_true", help="leave the Go2/A2/G1 out for walking models")
+    ap.add_argument("--payload", default="light", choices=["light", "full"],
+                    help="M350 gimbal sensors: light render budget or the full 1080p / 250 m spec")
     a = ap.parse_args(argv)
-    r = generate(a.mine_params, a.fleet, a.out_dir, a.world_name, a.legged)
+    r = generate(a.mine_params, a.fleet, a.out_dir, a.world_name, a.legged, payload=a.payload)
     p = r["pit"]
     print(f"world      : {r['world']}")
     print(f"terrain    : {r['mesh']} ({r['triangles']} triangles)")

@@ -40,7 +40,9 @@ def gantry_actions(world_name: str, model: str, link: str, ros_topic: str, x: fl
     Between spawning and the controllers becoming active the joints are not driven; a
     quadruped sits down, but the G1 topples. How long that takes depends on load (seconds in
     the full mine), so instead of racing it the robot hangs on this "gantry" until its walking
-    controller runs. Spawn it before the robot: the joint is made as soon as the robot exists.
+    controller runs. The anchor must exist before the robot (see ``spawn_after_gantry``): the
+    joint holds the robot in whatever pose it has when the anchor first finds it, so a robot
+    that spawned first has already started to slump, and the G1 then topples on release.
     """
     gz_topic = f"/{model}/gantry/detach"
     sdf = f"""<sdf version="1.9"><model name="{model}_gantry"><static>true</static>
@@ -57,6 +59,16 @@ def gantry_actions(world_name: str, model: str, link: str, ros_topic: str, x: fl
              output="log", arguments=[f"{gz_topic}@std_msgs/msg/Empty]gz.msgs.Empty"],
              remappings=[(gz_topic, ros_topic)]),
     ]
+
+
+def spawn_after_gantry(gantry: list, spawn) -> list:
+    """``gantry`` (from ``gantry_actions``, or [] for none) plus ``spawn``, the robot's
+    ``create`` node, started only once the gantry's own ``create`` has finished. Launched side
+    by side the two raced, and when the robot won the G1 ended up on its back."""
+    if not gantry:
+        return [spawn]
+    create, *rest = gantry
+    return [create, *rest, RegisterEventHandler(OnProcessExit(target_action=create, on_exit=[spawn]))]
 
 
 def has_policy(rtype: str) -> bool:
@@ -103,8 +115,8 @@ def robot_actions(robot: dict, world_name: str, gait: str, sensors_xml: str = ""
                   parameters=[{"robot": rtype, "use_sim_time": True, "gantry": gait == "policy"}])
     gantry = gantry_actions(world_name, name, root_link(urdf), f"/{name}/gantry/detach",
                             x, y, z, yaw) if gait == "policy" else []
-    return notes + gantry + [
+    return notes + [
         LogInfo(msg=f"[robomining] {name}: walking {rtype} ({gait})"),
-        rsp, spawn,
+        rsp, *spawn_after_gantry(gantry, spawn),
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[spawner, walker])),
     ]

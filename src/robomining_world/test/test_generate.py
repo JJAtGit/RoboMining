@@ -185,3 +185,25 @@ def test_m350_gimbal_payload():
     for t in ("/m350_x/camera/image", "/m350_x/camera/camera_info", "/m350_x/lidar/points",
               "/m350_x/gimbal/joint_states", "/m350_x/imu", "/m350_x/odom"):
         assert topics[t]["direction"] == "GZ_TO_ROS"
+
+
+def test_m350_payload_profiles():
+    """The gimbal sensors render light by default (the walking robots fall when the full
+    1080p / 250 m spec stalls the sim); ``payload="full"`` gives the full spec."""
+    import pytest
+    from robomining_world.robots import PAYLOADS, robot_sdf
+
+    def head_sensors(payload=None):
+        xml, _ = robot_sdf("m", "m350", (0, 0, 1, 0, 0, 0), *([payload] if payload else []))
+        head = next(l for l in ET.fromstring(xml).iter("link") if l.get("name") == "gimbal_pitch_link")
+        cam, lidar = head.find("sensor[@type='camera']"), head.find("sensor[@type='gpu_lidar']")
+        return ((int(cam.find("update_rate").text), int(cam.find("camera/image/width").text),
+                 int(cam.find("camera/image/height").text)),
+                (int(lidar.find("lidar/scan/horizontal/samples").text),
+                 int(lidar.find("lidar/scan/vertical/samples").text),
+                 float(lidar.find("lidar/range/max").text)))
+
+    assert head_sensors() == (PAYLOADS["light"]["camera"], PAYLOADS["light"]["lidar"])
+    assert head_sensors("full") == ((30, 1920, 1080), (360, 32, 250.0))
+    with pytest.raises(ValueError, match="payload"):
+        robot_sdf("m", "m350", (0, 0, 1, 0, 0, 0), "huge")

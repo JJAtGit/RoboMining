@@ -3,11 +3,15 @@
 ros2 launch robomining_bringup mine_sim.launch.py [gui:=false] [fleet:=...] [mission:=...]
                                                   [mine_params:=...] [run_mission:=true]
                                                   [legged:=true] [gait:=policy|model]
+                                                  [payload:=light|full]
 
 legged  true: the Go2, A2 and G1 are the real Unitree models and walk (see legged.py);
         false: they are wheeled stand-ins wearing the Unitree meshes
 gait    walking controller for legged robots: policy (trained RL policy, falls back to
         model when none is installed) or model (model-based trot / ZMP walker)
+payload M350 gimbal camera + LiDAR: light (640x480 at 10 Hz, 180x16 rays to 100 m; the
+        default) or full (1080p at 30 Hz, 360x32 rays to 250 m). Rendering the full spec
+        stalls the sim, and the walking robots, the G1 above all, then tend to fall.
 """
 import os
 import sys
@@ -38,7 +42,7 @@ def _setup(context, *args, **kwargs):
         types = {r["type"] for r in yaml.safe_load(f)["robots"]} & {"go2", "a2", "g1"}
     # the policies' PD gains are stable at 2 ms physics steps, the model-based walker needs 1 ms
     step = 0.002 if lc("gait") == "policy" and all(has_policy(t) for t in types) else None
-    res = generate(lc("mine_params"), lc("fleet"), out_dir, lc("world_name"), legged, step)
+    res = generate(lc("mine_params"), lc("fleet"), out_dir, lc("world_name"), legged, step, lc("payload"))
     with open(res["fleet"]) as f:
         robots = yaml.safe_load(f)["robots"]
     with open(res["legged_sensors"]) as f:
@@ -99,6 +103,9 @@ def generate_launch_description():
                               description="Go2/A2/G1 as walking Unitree models (false: wheeled stand-ins)"),
         DeclareLaunchArgument("gait", default_value="policy", choices=["policy", "model"],
                               description="walking controller: trained RL policy or model-based"),
+        DeclareLaunchArgument("payload", default_value="light", choices=["light", "full"],
+                              description="M350 gimbal sensors: light render budget or full 1080p/250 m "
+                                          "spec (full can make the walking robots fall)"),
         DeclareLaunchArgument("out_dir", default_value="~/.cache/robomining/open_pit"),
         # ROS Jazzy's vendored `gz` only knows its own subcommands; point it at the
         # system Gazebo Harmonic install so `gz sim` is found.

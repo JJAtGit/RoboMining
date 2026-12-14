@@ -34,7 +34,7 @@ from launch_ros.actions import Node
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from gz_env import clean_gz_env  # noqa: E402
-from legged import gantry_actions, root_link  # noqa: E402
+from legged import gantry_actions, root_link, spawn_after_gantry  # noqa: E402
 
 ROBOTS = ("go2", "a2", "g1")
 WORLD_NAME = "unitree_test"
@@ -93,7 +93,7 @@ def _setup(context, *args, **kwargs):
     gantry = gantry_actions(WORLD_NAME, ns or robot, root_link(description), f"{prefix}/gantry/detach",
                             0.0, 0.0, z, 0.0) if walk and gait == "policy" else []
     return [
-        server, gui, rsp, bridge, *gantry, spawn,
+        server, gui, rsp, bridge, *spawn_after_gantry(gantry, spawn),
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=controllers)),
         RegisterEventHandler(OnProcessExit(target_action=server, on_exit=[EmitEvent(event=Shutdown())])),
     ]
