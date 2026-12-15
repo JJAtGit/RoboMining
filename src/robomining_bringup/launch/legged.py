@@ -78,7 +78,8 @@ def has_policy(rtype: str) -> bool:
             and os.path.exists(os.path.join(share, "config", f"{rtype}_policy_controllers.yaml")))
 
 
-def robot_actions(robot: dict, world_name: str, gait: str, sensors_xml: str = "") -> list:
+def robot_actions(robot: dict, world_name: str, gait: str, sensors_xml: str = "",
+                  spawners: list | None = None) -> list:
     name, rtype = robot["name"], robot["type"]
     share = get_package_share_directory(f"{rtype}_description")
     notes = []
@@ -110,6 +111,8 @@ def robot_actions(robot: dict, world_name: str, gait: str, sensors_xml: str = ""
                               # the other robots are being spawned
                               "--controller-manager-timeout", "120", "--switch-timeout", "60",
                               "--service-call-timeout", "60"])
+    if spawners is not None:  # the caller waits for these before starting the mission
+        spawners.append(spawner)
     walker = Node(package="unitree_locomotion", namespace=name, output="screen",
                   executable="policy" if gait == "policy" else "walker",
                   parameters=[{"robot": rtype, "use_sim_time": True, "gantry": gait == "policy"}])

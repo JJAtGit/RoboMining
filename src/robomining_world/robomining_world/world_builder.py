@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import math
 import os
+import random
 
 from .geometry import PitParams, heightfield, write_obj
-from .robots import LEGGED_SPEED, LEGGED_TYPES, ROBOT_TYPES, legged_sensors, robot_sdf, spawn_height
+from .robots import (LEGGED_SPEED, LEGGED_TYPES, MACHINE_GOAL_TOLERANCE, MACHINE_LANE_OFFSET, MACHINE_TYPES, ROBOT_TYPES, legged_sensors,
+                     machine_bridges, robot_sdf, spawn_height)
 from .site import SiteLayout
 
 TERRAIN_COLOR = (0.55, 0.42, 0.30)
@@ -95,6 +97,31 @@ def _plant(layout: SiteLayout) -> str:
     return "".join(out)
 
 
+def _muckpile(layout: SiteLayout) -> str:
+    """The blasted-ore muckpile the excavator digs: a low mound of boulders, visual only
+    (the bucket passes through it rather than catching on it, and contacts would cost
+    physics time for nothing)."""
+    mp = layout.structures.get("muckpile")
+    if not mp:
+        return ""
+    (cx, cy), z, r, h = mp["center"], mp["z"], mp["radius"], mp["height"]
+    ore = _mat((0.55, 0.42, 0.22))
+    rock = _mat((0.42, 0.36, 0.30))
+    vis = [f'<visual name="mound"><pose>0 0 0 0 0 0</pose><geometry><ellipsoid><radii>{r} {r * 0.85} {h}'
+           f"</radii></ellipsoid></geometry>{ore}</visual>"]
+    rng = random.Random(11)
+    for i in range(14):  # boulders scattered over and around the mound
+        a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.2, 1.05) * r
+        bz = max(0.15, h * math.sqrt(max(0.0, 1 - (d / r) ** 2)) - 0.1)
+        s = rng.uniform(0.25, 0.55)
+        vis.append(f'<visual name="boulder_{i}"><pose>{d * math.cos(a):.2f} {d * math.sin(a):.2f} {bz:.2f} '
+                   f'{rng.uniform(0, 3):.2f} {rng.uniform(0, 3):.2f} 0</pose><geometry><ellipsoid><radii>'
+                   f"{s:.2f} {s * 0.8:.2f} {s * 0.6:.2f}</radii></ellipsoid></geometry>"
+                   f"{ore if i % 3 else rock}</visual>")
+    return (f'<model name="muckpile"><static>true</static><pose>{cx:.3f} {cy:.3f} {z:.3f} 0 0 0</pose>'
+            f'<link name="link">{"".join(vis)}</link></model>')
+
+
 def _ore_samples(layout: SiteLayout) -> str:
     out = []
     for i, (x, y, z) in enumerate(layout.samples, 1):
@@ -120,7 +147,9 @@ def resolve_fleet(fleet_cfg: dict, layout: SiteLayout, legged: bool = False) -> 
     """Turn fleet.yaml entries into concrete spawn poses + specs.
 
     With ``legged`` the Go2/A2/G1 entries get ``legged: true``, ``ground_z`` (terrain height
-    under the spawn point) and the walking speed caps (unless fleet.yaml sets them).
+    under the spawn point) and the walking speed caps (unless fleet.yaml sets them). The
+    excavator and hauler always get ``machine: true`` and ``ground_z``: they are spawned
+    from their URDFs at launch.
 
     Every robot starts in a parking slot of the staging area (its ``home``),
     which is also where it returns at the end of a mission. Slots named in
@@ -163,6 +192,12 @@ def resolve_fleet(fleet_cfg: dict, layout: SiteLayout, legged: bool = False) -> 
         if walks:
             entry["legged"] = True
             entry["ground_z"] = round(nz, 3)
+        if rtype in MACHINE_TYPES:
+            entry["machine"] = True
+            entry["ground_z"] = round(nz, 3)
+            # wide and slow to turn: keep near the ramp centreline (see missions.keep_right)
+            entry.setdefault("ramp_lane_offset", float(r.get("ramp_lane_offset", MACHINE_LANE_OFFSET)))
+            entry.setdefault("goal_tolerance", float(r.get("goal_tolerance", MACHINE_GOAL_TOLERANCE[rtype])))
         robots.append(entry)
     return robots
 
@@ -192,6 +227,9 @@ def build_world(pit: PitParams, layout: SiteLayout, robots: list[dict], out_dir:
             # spawned at launch from the Unitree URDF; see robots.legged_sensors
             sensors, b = legged_sensors(r["name"], r["type"])
             legged[r["name"]] = sensors
+        elif r.get("machine"):
+            # spawned at launch from its URDF, which carries its own sensors
+            b = machine_bridges(r["name"], r["type"])
         else:
             xml, b = robot_sdf(r["name"], r["type"], tuple(r["pose"]), payload)
             robot_xml.append(xml)
@@ -236,7 +274,7 @@ def build_world(pit: PitParams, layout: SiteLayout, robots: list[dict], out_dir:
   </model>
   {_ground_slabs(half, x_max)}
   {_plant(layout)}
-  {_ore_samples(layout)}
+  {_ore_samples(layout)}{_muckpile(layout)}
   {"".join(robot_xml)}
 </world>
 </sdf>

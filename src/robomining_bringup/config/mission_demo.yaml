@@ -3,6 +3,9 @@
 #   the drone surveys the pit, the Go2 patrols the ROM pad and checks the leach pad,
 #   the A2 inspects the crusher and conveyor, the G1 collects an ore sample on the pit
 #   floor and drops it at the handoff zone, and the UGV hauls it to the ROM pad.
+#   The articulated hauler drives down into the pit and runs in straight to the loading
+#   spot beside the excavator; the excavator digs the muckpile and tips two buckets into
+#   its bed, and the hauler takes the ore to the ROM pad and tips it out.
 #   After its survey the drone follows the G1 (1 m behind and 1 m above it, camera on it) until
 #   the G1 has parked again; the G1 moves its arms to collect and place the sample.
 #   The G1's walk down the ramp and back is the longest job (about 8.5 min); the Go2
@@ -13,7 +16,7 @@
 # own parking slot once no remaining task could still need it. The mission is
 # complete when the whole fleet is parked together again.
 #
-# Fields: id, type (survey|patrol|inspect|sample|haul|goto|follow), params,
+# Fields: id, type (survey|patrol|inspect|sample|haul|goto|follow|excavate), params,
 #         depends_on (task ids that must SUCCEED first), priority (higher first),
 #         capability (override), params.robot (pin to a robot).
 
@@ -41,7 +44,26 @@ tasks:
     type: haul
     priority: 8
     depends_on: [sample_1]
-    params: {load: haul_load_point, dump: rom_dump, duration: 4.0}
+    params: {load: haul_load_point, dump: rom_dump, duration: 4.0, robot: ugv_hauler_01}
+
+  # ore production: truck to the excavator, two bucket loads, haul to the ROM pad and tip
+  - id: spot_truck
+    type: goto
+    priority: 7
+    params: {node: truck_load_point, via: [truck_load_entry], robot: hauler_01}
+
+  - id: load_truck
+    type: excavate
+    priority: 7
+    depends_on: [spot_truck]
+    params: {truck: hauler_01, passes: 2, dig: 10.0, load: 12.0, robot: excavator_01}
+
+  - id: haul_ore
+    type: haul
+    priority: 7
+    depends_on: [load_truck]
+    params: {load: truck_load_point, dump_via: [truck_load_exit], dump: rom_truck_dump, duration: 1.0,
+             dump_duration: 10.0, robot: hauler_01}
 
   - id: patrol_rom_pad
     type: patrol

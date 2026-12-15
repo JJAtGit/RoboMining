@@ -70,6 +70,14 @@ ROBOT_TYPES: dict[str, RobotSpec] = {
                               ("camera", "camera", (1.62, 0, 0.75, 0, 0.1, 0)),
                               ("imu", "imu", None)],
                      capabilities=["haul"]),
+    # Mining excavator (~17 t, tracked: four virtual skid-steer wheels) and articulated
+    # hauler with a tipping dump bed. Both are spawned at launch from their URDFs
+    # (mining_excavator_description, mining_hauler_description) with ros2_control; the
+    # body/mass here only feed the planner and the parking checks.
+    "excavator": RobotSpec("ground", (3.6, 2.6, 2.4), 17350.0, (0.92, 0.68, 0.05), 1.0, 0.4,
+                           wheel_radius=0.35, capabilities=["excavate"]),
+    "hauler": RobotSpec("ground", (6.7, 2.55, 2.5), 12500.0, (0.95, 0.72, 0.05), 2.0, 0.5,
+                        wheel_radius=0.65, capabilities=["haul"]),
     # DJI Matrice 350 RTK (6.47 kg) with a Zenmuse L2/H20T-style payload: RGB camera and
     # 3D LiDAR side by side on a 3-axis gimbal under the nose (see GIMBAL)
     "m350": RobotSpec("air", (0.81, 0.67, 0.43), 6.47, (0.10, 0.10, 0.10), 8.0, 1.0,
@@ -118,6 +126,30 @@ PAYLOADS = {
     "full": {"camera": (30, 1920, 1080), "lidar": (360, 32, 250.0)},
 }
 
+# mining machines: spawned from their URDFs at launch (ros2_control drive + arm/bed), like
+# the legged robots. LiDAR (horizontal rays, vertical rays, range) per payload profile:
+# "full" is the spec in the URDFs, "light" keeps the render load down (see PAYLOADS).
+MACHINE_TYPES = ("excavator", "hauler")
+MACHINE_LANE_OFFSET = 1.0   # m right of the ramp centreline (the small robots use ramp_width / 4)
+# distance at which the fleet agent moves on to the next waypoint of a route (the default
+# for ground robots is 2 m): the hauler turns on a ~5 m radius, so it starts its arc early
+# instead of running its nose into the pit wall at the ramp toe
+MACHINE_GOAL_TOLERANCE = {"excavator": 2.0, "hauler": 4.0}
+MACHINE_LIDAR = {
+    "light": {"excavator": (256, 16, 50.0), "hauler": (360, 16, 60.0)},
+    "full": {"excavator": (512, 32, 50.0), "hauler": (1024, 32, 100.0)},
+}
+
+
+def machine_bridges(name: str, rtype: str) -> list:
+    """Bridges for a mining machine: world-frame odometry, the LiDAR point cloud and, for
+    the hauler, the trigger that lets its ore load go (see mining_hauler_description)."""
+    out = [_bridge(f"/{name}/odom", "odom"), _bridge(f"/{name}/lidar/points", "points")]
+    if rtype == "hauler":
+        out.append(_bridge(f"/{name}/ore/detach", "empty", "ROS_TO_GZ"))
+    return out
+
+
 # legged robots: real Unitree models, walking (see module docstring)
 LEGGED_TYPES = ("go2", "a2", "g1")
 # speed caps when walking (m/s, rad/s): the policies were trained up to 1 m/s and 1 rad/s
@@ -151,13 +183,13 @@ ROS = {
     "imu": "sensor_msgs/msg/Imu", "scan": "sensor_msgs/msg/LaserScan",
     "points": "sensor_msgs/msg/PointCloud2", "image": "sensor_msgs/msg/Image",
     "caminfo": "sensor_msgs/msg/CameraInfo", "float": "std_msgs/msg/Float64",
-    "joints": "sensor_msgs/msg/JointState",
+    "joints": "sensor_msgs/msg/JointState", "empty": "std_msgs/msg/Empty",
 }
 GZ = {
     "twist": "gz.msgs.Twist", "odom": "gz.msgs.Odometry", "imu": "gz.msgs.IMU",
     "scan": "gz.msgs.LaserScan", "points": "gz.msgs.PointCloudPacked",
     "image": "gz.msgs.Image", "caminfo": "gz.msgs.CameraInfo", "float": "gz.msgs.Double",
-    "joints": "gz.msgs.Model",
+    "joints": "gz.msgs.Model", "empty": "gz.msgs.Empty",
 }
 
 

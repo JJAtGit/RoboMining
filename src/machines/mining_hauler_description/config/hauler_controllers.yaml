@@ -1,0 +1,36 @@
+# ros2_control controllers for the articulated mining hauler in Gazebo (gz_ros2_control).
+# '/**/' matches any namespace, so the same file serves every hauler in the fleet.
+# (Each node needs its own top-level key: a YAML map keeps only the last of repeated keys.)
+# The mining_machines hauler node turns the fleet's cmd_vel into these commands
+# (std_msgs/Float64MultiArray on ~/<controller>/commands).
+/**/controller_manager:
+  ros__parameters:
+    update_rate: 100
+    use_sim_time: true
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    articulation_controller:
+      type: position_controllers/JointGroupPositionController
+    dump_bed_controller:
+      type: position_controllers/JointGroupPositionController
+    wheel_velocity_controller:
+      type: velocity_controllers/JointGroupVelocityController
+
+/**/articulation_controller:
+  ros__parameters:
+    use_sim_time: true
+    joints: [articulation_joint]
+
+/**/dump_bed_controller:
+  ros__parameters:
+    use_sim_time: true
+    joints: [dump_bed_joint]
+
+/**/wheel_velocity_controller:
+  ros__parameters:
+    use_sim_time: true
+    joints:
+      - front_left_wheel_joint
+      - front_right_wheel_joint
+      - rear_left_wheel_joint
+      - rear_right_wheel_joint

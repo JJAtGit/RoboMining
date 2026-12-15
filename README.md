@@ -7,6 +7,7 @@ heterogeneous fleet works together on a procedurally generated open-pit gold min
 * Unitree **A2** and **Go2** quadrupeds: patrol and inspection
 * **DJI Matrice 350 RTK** drone: aerial survey
 * Haulage **UGV**: sample transport
+* Mining **excavator** and articulated **haul truck**: ore production (dig, load, haul, tip)
 
 The project brief is [`RoboMining.pdf`](RoboMining.pdf). The full plan and milestone status
 are in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
@@ -18,7 +19,7 @@ are in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
 
 **Milestone M1 (Strategy item 1): open-pit world + end-to-end fleet chain in Gazebo.**
 The world generator, robot proxies, ROS bridge, robot agents, task allocator and demo mission
-are implemented. The demo mission runs headless to `MISSION COMPLETE: 8/8 tasks succeeded`,
+are implemented. The demo mission runs headless to `MISSION COMPLETE: 17/17 tasks succeeded`,
 and all unit tests pass. Next up: RViz fleet visualisation and physical sample transfer (see the plan).
 
 ## The mine
@@ -36,6 +37,7 @@ the demo mission finishes in about 10 minutes:
 | ROM pad | 40 × 30 m, 70 m from the pit exit, with stockpile |
 | Plant | Primary crusher + hopper, 40 m inclined conveyor, 50 × 50 × 5 m heap-leach pad with irrigation lines |
 | Ore samples | Gold-coloured rocks with orange marker poles on the pit floor |
+| Dig area | Excavator dig face and blasted-ore muckpile on the pit floor, with a straight truck lane past it |
 
 ## Workspace layout
 
@@ -45,6 +47,10 @@ src/
   robomining_world/        procedural mine generator -> SDF world, terrain mesh, site graph, bridge config
   robomining_fleet/        task_allocator + robot_agent nodes; routing / mission / allocation / control (pure Python)
   robomining_bringup/      mine_sim.launch.py, fleet.yaml, mission_demo.yaml
+  machines/                excavator and articulated hauler (from the artifacts/ URDFs)
+    mining_excavator_description/  URDF + ros2_control config: tracks, 360° swing, boom/stick/bucket
+    mining_hauler_description/     URDF + ros2_control config: centre-pivot steering, dump bed
+    mining_machines/               drivers: cmd_vel -> controllers, dig/load cycles, bed tipping
   unitree/                 official Unitree Go2 / A2 / G1 models adapted for ROS 2 + gz_ros2_control
     import_unitree_assets.py   fetches the upstream URDFs + meshes (pinned commit)
     {go2,a2,g1}_description/   ament_cmake packages: xacro wrapper, ros2_control, controllers
@@ -257,12 +263,18 @@ The base velocity comes from Gazebo's odometry plugin, which gives the true valu
 would need a state estimator.
 
 **In the mine** (`legged:=true`, the default), the full mission runs to *MISSION COMPLETE,
-12/12 tasks* in about 530 s of sim time, with the G1, A2 and Go2 walking alongside the drone and the
-wheeled hauler. The G1 walks down the ramp for the ore sample, scooping and carrying it with its
-arms, and back up to park. The drone follows it 1 m behind and 1 m above (median 1.1 m behind) and
-ends the follow when it parks. Worst tilts: G1 10.5°, A2 5.5°, Go2 17°.
+17/17 tasks* in about 545 s of sim time, with the G1, A2 and Go2 walking alongside the drone, the
+wheeled UGV, the excavator and the haul truck. The G1 walks down the ramp for the ore sample,
+scooping and carrying it with its arms, and back up to park. The drone follows it 1 m behind and
+1 m above and ends the follow when it parks. Worst tilts: G1 20°, A2 13°, Go2 8°.
 
-Wall-clock time is longer than sim time: on the test laptop that run took about 16 minutes. The sim
+**Start-up order.** Switching a robot's controllers on runs inside Gazebo's update loop and
+stalls the sim for a moment. A walking robot just let off its gantry, or already walking, can fall
+over in that stall (the G1 and Go2 did, with the excavator and hauler starting alongside them). So
+the launch brings the machines up first, then the walking robots, and starts the agents and the
+allocator only when every robot's controllers are running, plus 5 s.
+
+Wall-clock time is longer than sim time: on the test laptop that run took about 20 minutes. The sim
 runs at real time except while the G1 walks the sloped ramp, where the physics engine's foot/terrain
 contact checks max out a core and it slows to 0.3–0.6× real time. Switching DART to Bullet
 collision restores real time but the G1 falls; ODE collision, the PGS solver and coarser or finer
@@ -287,6 +299,46 @@ Raibert foot placement for the Go2 and A2, and ZMP preview walking for the G1 (�
 through the same `/<name>/cmd_vel` and `/<name>/odom` topics. `legged:=false` brings back the
 wheeled stand-ins with the official meshes on top (`robomining_world/unitree_skin.py`), which is
 lighter on the CPU. The physics step is 2 ms with the policies and 1 ms with `gait:=model`.
+
+### Excavator and haul truck
+
+`excavator_01` and `hauler_01` are built from the URDFs in `artifacts/`
+([`mining_excavator.urdf.xacro`](src/machines/mining_excavator_description/urdf/mining_excavator.urdf.xacro),
+[`mining_hauler.urdf.xacro`](src/machines/mining_hauler_description/urdf/mining_hauler.urdf.xacro)).
+Each is spawned at launch with `gz_ros2_control` and gets everything under its namespace:
+
+| | Excavator (`/excavator_01`) | Hauler (`/hauler_01`) |
+|---|---|---|
+| Controllers | `track_drive_controller` (diff drive), `arm_trajectory_controller` (swing, boom, stick, bucket) | `articulation_controller`, `dump_bed_controller`, `wheel_velocity_controller` |
+| Driver | `mining_machines excavator`: `cmd_vel` to the tracks; dig and truck-loading cycles | `mining_machines hauler`: `cmd_vel` to articulated steering and wheel speeds; tipping the bed |
+| From Gazebo | `odom` (world frame), `lidar/points` | `odom`, `lidar/points`, `ore/detach` (ROS to Gazebo) |
+
+* **TF.** `robot_state_publisher` runs with `frame_prefix: <name>/`, so the machines' frames
+  (`excavator_01/base_link`, `hauler_01/dump_bed`, ...) never collide.
+* **Bridges.** Joint states and controllers go through `gz_ros2_control`. The bridge carries
+  only odometry, the LiDAR clouds, the ore trigger and `/clock`.
+* **LiDAR.** `payload:=light` (the default) gives 256×16 (excavator) and 360×16 (hauler) rays;
+  `payload:=full` gives the URDFs' 512×32 and 1024×32.
+* **Ore.** The excavator digs the muckpile (visual only, so the bucket works inside it) and swings
+  round to tip each bucket into the truck's bed. It aims at the bed where it actually is, from the
+  truck's odometry and articulation angle. The first bucket brings a 1.5 t load of ore into the
+  bed: a rigid-body model, `<hauler>_ore`, which a detachable joint on the bed holds. At the dump
+  the truck tips its bed, lets the joint go, and the load slides off onto the ROM pad.
+* **Steering.** The articulated hauler cannot turn on the spot. When asked to, it creeps forward
+  on full lock. Its wheel speeds follow the frame's real geometry, so the wheels never fight
+  each other. Its routes include a straight run-in and run-out at the loading spot, and on the
+  ramp it keeps 1 m right of the centreline (the small robots keep 2.5 m right), so it doesn't
+  swing onto the ramp's cut shoulder on the bends.
+
+Drive them yourself with `run_mission:=false`, for example:
+
+```bash
+ros2 topic pub -r 10 /hauler_01/cmd_vel geometry_msgs/msg/Twist "{linear: {x: 2.0}, angular: {z: 0.2}}"
+```
+
+```bash
+ros2 topic pub -1 /excavator_01/arm_gesture std_msgs/msg/String "{data: 'dig:10.0'}"
+```
 
 ## Demo mission
 
@@ -319,6 +371,12 @@ that, and the Go2 and A2 are pinned to theirs with `params.robot`.
    its current range rather than cutting across it. Any mission can use `type: follow` with
    `params: {target: <robot>, height: <m>, behind: <m>}`.
 6. **haul_1**: depends on the sample. The UGV drives down the ramp, loads, climbs back out and dumps on the ROM pad.
+7. **spot_truck**: the hauler drives down into the pit and runs in straight to the loading spot,
+   side-on to the excavator.
+8. **load_truck** (`type: excavate`, after spot_truck): the excavator makes two passes. In each
+   it digs the muckpile, swings round, lifts the bucket over the bed and tips it in.
+9. **haul_ore** (after load_truck): the hauler runs on straight past the excavator, turns for the ramp,
+   climbs out and tips its load on the ROM pad, east of the UGV's dump point.
 
 **Ramp traffic keeps right.** Ground robots on the two-way haul ramp drive a quarter of the
 ramp width (2.5 m) right of its centreline, so traffic going up and coming down never meets
@@ -330,8 +388,9 @@ head-on and once from behind.
 The allocator assigns each ready task to the idle robot with the right capability and the
 shortest route. Dependencies, priorities and one retry are handled automatically.
 
-7. **return_home_<robot>** (generated by `finish: {return_home: true}`): each robot drives
-   back to its own slot once no remaining task could still need it. The drone climbs
+10. **return_home_<robot>** (generated by `finish: {return_home: true}`): each robot drives
+   back to its own slot once no remaining task could still need it (the excavator's home is
+   its dig face). The drone climbs
    vertically before leaving the lot, flies over at cruise altitude and descends vertically
    onto its slot. Robots that finish early go home early, so arrivals are staggered. The
    mission is complete only when the whole fleet is parked together again.
@@ -339,7 +398,7 @@ shortest route. Dependencies, priorities and one retry are handled automatically
 ## Tests
 
 ```bash
-python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/unitree/test src/unitree/unitree_locomotion/test
+python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/machines/mining_machines/test src/unitree/test src/unitree/unitree_locomotion/test
 ```
 
 ## Design notes

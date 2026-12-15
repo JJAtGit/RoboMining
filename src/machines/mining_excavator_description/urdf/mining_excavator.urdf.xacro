@@ -1,0 +1,248 @@
+<?xml version="1.0"?>
+<!-- Mining excavator for the RoboMining open pit (ROS 2 Jazzy + Gazebo Harmonic, gz_ros2_control).
+     Tracked undercarriage modelled as four skid-steer wheels (diff_drive_controller), 360 deg
+     cab swing, boom / stick / bucket on a joint_trajectory_controller, cab-roof LiDAR.
+     Args:
+       robot_ns          ROS namespace and Gazebo model name (topics /<robot_ns>/...)
+       controllers_yaml  controller parameters for gz_ros2_control
+       lidar_h, lidar_v, lidar_range  LiDAR rays and range (the launch passes the payload profile) -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="mining_excavator">
+
+  <xacro:arg name="robot_ns" default="excavator_01"/>
+  <xacro:arg name="controllers_yaml" default="$(find mining_excavator_description)/config/excavator_controllers.yaml"/>
+  <xacro:arg name="lidar_h" default="512"/>
+  <xacro:arg name="lidar_v" default="32"/>
+  <xacro:arg name="lidar_range" default="50.0"/>
+
+  <xacro:macro name="box_inertia" params="m x y z">
+    <inertial>
+      <mass value="${m}"/>
+      <inertia ixx="${(m/12.0)*(y*y+z*z)}" ixy="0.0" ixz="0.0"
+               iyy="${(m/12.0)*(x*x+z*z)}" iyz="0.0"
+               izz="${(m/12.0)*(x*x+y*y)}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="cylinder_inertia" params="m r h">
+    <inertial>
+      <mass value="${m}"/>
+      <inertia ixx="${(m/12.0)*(3*r*r+h*h)}" ixy="0.0" ixz="0.0"
+               iyy="${(m/12.0)*(3*r*r+h*h)}" iyz="0.0"
+               izz="${0.5*m*r*r}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Base Undercarriage -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 0.45"/>
+      <geometry><box size="3.6 2.6 0.6"/></geometry>
+      <material name="track_grey"><color rgba="0.18 0.18 0.18 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.45"/>
+      <geometry><box size="3.6 2.6 0.6"/></geometry>
+    </collision>
+    <xacro:box_inertia m="8000.0" x="3.6" y="2.6" z="0.6"/>
+  </link>
+
+  <!-- Virtual Skid-Steer Track Wheels (Smooth Gazebo Ground Contact) -->
+  <xacro:macro name="track_wheel" params="prefix x y">
+    <joint name="${prefix}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${prefix}_wheel"/>
+      <origin xyz="${x} ${y} 0.35" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="40000.0" velocity="8.0"/>
+    </joint>
+    <link name="${prefix}_wheel">
+      <collision>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="0.35" length="0.5"/></geometry>
+      </collision>
+      <xacro:cylinder_inertia m="200.0" r="0.35" h="0.5"/>
+    </link>
+    <!-- URDF collisions take no <surface>: friction goes through <gazebo reference>.
+         Low sideways grip lets the tracks skid round when it turns on the spot. fdir1 is in
+         the collision frame, whose z is the axle (unchanged as the wheel spins): mu1 is the
+         sideways grip, mu2 the grip along the track. Without fdir1 the solver picks the
+         directions itself and the excavator barely turns. -->
+    <gazebo reference="${prefix}_wheel"><mu1>0.5</mu1><mu2>1.0</mu2><fdir1>0 0 1</fdir1></gazebo>
+  </xacro:macro>
+
+  <xacro:track_wheel prefix="front_left"  x="1.2"  y="1.15"/>
+  <xacro:track_wheel prefix="rear_left"   x="-1.2" y="1.15"/>
+  <xacro:track_wheel prefix="front_right" x="1.2"  y="-1.15"/>
+  <xacro:track_wheel prefix="rear_right"  x="-1.2" y="-1.15"/>
+
+  <!-- 360-Degree Cab Swing -->
+  <joint name="cab_swing_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="upper_cab"/>
+    <origin xyz="0 0 0.85" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <!-- 40 kNm (was 90): the swing reaction turns the undercarriage, which only its track
+         friction holds; more torque spun the whole machine round on its tracks -->
+    <limit effort="40000.0" velocity="1.0"/>
+    <dynamics damping="800.0" friction="150.0"/>
+  </joint>
+
+  <link name="upper_cab">
+    <visual>
+      <origin xyz="-0.2 0 0.75"/>
+      <geometry><box size="3.0 2.4 1.5"/></geometry>
+      <material name="excavator_yellow"><color rgba="0.92 0.68 0.05 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="-0.2 0 0.75"/>
+      <geometry><box size="3.0 2.4 1.5"/></geometry>
+    </collision>
+    <xacro:box_inertia m="6500.0" x="3.0" y="2.4" z="1.5"/>
+  </link>
+
+  <!-- Boom (Lifts Arm Up/Down) -->
+  <joint name="boom_joint" type="revolute">
+    <parent link="upper_cab"/>
+    <child link="boom_link"/>
+    <origin xyz="0.9 0 0.8" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.1" upper="0.6" effort="180000.0" velocity="0.6"/>
+    <dynamics damping="600.0" friction="100.0"/>
+  </joint>
+
+  <link name="boom_link">
+    <visual>
+      <origin xyz="2.2 0 0.3" rpy="0 -0.15 0"/>
+      <geometry><box size="4.5 0.45 0.55"/></geometry>
+      <material name="excavator_yellow"><color rgba="0.92 0.68 0.05 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="2.2 0 0.3" rpy="0 -0.15 0"/>
+      <geometry><box size="4.5 0.45 0.55"/></geometry>
+    </collision>
+    <xacro:box_inertia m="1400.0" x="4.5" y="0.45" z="0.55"/>
+  </link>
+
+  <!-- Stick / Dipper Arm -->
+  <joint name="stick_joint" type="revolute">
+    <parent link="boom_link"/>
+    <child link="stick_link"/>
+    <origin xyz="4.3 0 0.6" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-0.4" upper="2.1" effort="140000.0" velocity="0.8"/>
+    <dynamics damping="400.0" friction="80.0"/>
+  </joint>
+
+  <link name="stick_link">
+    <visual>
+      <origin xyz="0 0 -1.3" rpy="0 0 0"/>
+      <geometry><box size="0.38 0.38 2.6"/></geometry>
+      <material name="excavator_yellow"><color rgba="0.92 0.68 0.05 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 -1.3" rpy="0 0 0"/>
+      <geometry><box size="0.38 0.38 2.6"/></geometry>
+    </collision>
+    <xacro:box_inertia m="850.0" x="0.38" y="0.38" z="2.6"/>
+  </link>
+
+  <!-- Excavation Bucket -->
+  <joint name="bucket_joint" type="revolute">
+    <parent link="stick_link"/>
+    <child link="bucket_link"/>
+    <origin xyz="0 0 -2.6" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-0.8" upper="2.2" effort="110000.0" velocity="1.0"/>
+    <dynamics damping="250.0" friction="50.0"/>
+  </joint>
+
+  <link name="bucket_link">
+    <visual>
+      <origin xyz="0.45 0 -0.25"/>
+      <geometry><box size="1.1 1.2 0.8"/></geometry>
+      <material name="bucket_steel"><color rgba="0.3 0.32 0.35 1.0"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0.45 0 -0.25"/>
+      <geometry><box size="1.1 1.2 0.8"/></geometry>
+    </collision>
+    <xacro:box_inertia m="600.0" x="1.1" y="1.2" z="0.8"/>
+  </link>
+
+  <!-- Cab Roof LiDAR / Depth Sensor for Muckpile & Haul Bed Detection -->
+  <joint name="cab_lidar_joint" type="fixed">
+    <parent link="upper_cab"/>
+    <child link="cab_lidar_link"/>
+    <origin xyz="1.1 0.6 1.55" rpy="0 0.25 0"/>
+  </joint>
+  <link name="cab_lidar_link">
+    <visual><geometry><cylinder radius="0.05" length="0.07"/></geometry></visual>
+  </link>
+
+  <gazebo reference="cab_lidar_link">
+    <sensor name="cab_lidar" type="gpu_lidar">
+      <!-- point cloud on /<robot_ns>/lidar/points (the repo's sensor topic convention) -->
+      <topic>/$(arg robot_ns)/lidar</topic>
+      <gz_frame_id>$(arg robot_ns)/cab_lidar_link</gz_frame_id>
+      <update_rate>10</update_rate>
+      <lidar>
+        <scan>
+          <horizontal><samples>$(arg lidar_h)</samples><resolution>1</resolution><min_angle>-1.57</min_angle><max_angle>1.57</max_angle></horizontal>
+          <vertical><samples>$(arg lidar_v)</samples><resolution>1</resolution><min_angle>-0.4</min_angle><max_angle>0.4</max_angle></vertical>
+        </scan>
+        <range><min>0.5</min><max>$(arg lidar_range)</max><resolution>0.01</resolution></range>
+      </lidar>
+      <always_on>1</always_on>
+      <visualize>false</visualize>
+    </sensor>
+  </gazebo>
+
+  <!-- World-frame odometry for the fleet agent (/<robot_ns>/odom, bridged to ROS) -->
+  <gazebo>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>$(arg robot_ns)/base_link</robot_base_frame>
+      <odom_topic>/$(arg robot_ns)/odom</odom_topic>
+      <tf_topic>/$(arg robot_ns)/odom_tf</tf_topic>
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>20</odom_publish_frequency>
+    </plugin>
+  </gazebo>
+
+  <!-- ros2_control Hardware Interface -->
+  <ros2_control name="ExcavatorGazeboSystem" type="system">
+    <hardware>
+      <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+    </hardware>
+    <joint name="front_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint>
+    <joint name="rear_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint>
+    <joint name="front_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint>
+    <joint name="rear_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint>
+
+    <joint name="cab_swing_joint">
+      <command_interface name="position"/><state_interface name="position"/><state_interface name="velocity"/>
+    </joint>
+    <!-- initial values: the arm starts raised and curled (bucket ~3 m up, 4.2 m out), not
+         buried in the ground at all-zero angles -->
+    <joint name="boom_joint">
+      <command_interface name="position"><param name="min">-1.1</param><param name="max">0.6</param></command_interface>
+      <state_interface name="position"><param name="initial_value">-0.89</param></state_interface><state_interface name="velocity"/>
+    </joint>
+    <joint name="stick_joint">
+      <command_interface name="position"><param name="min">-0.4</param><param name="max">2.1</param></command_interface>
+      <state_interface name="position"><param name="initial_value">0.47</param></state_interface><state_interface name="velocity"/>
+    </joint>
+    <joint name="bucket_joint">
+      <command_interface name="position"><param name="min">-0.8</param><param name="max">2.2</param></command_interface>
+      <state_interface name="position"><param name="initial_value">-0.58</param></state_interface><state_interface name="velocity"/>
+    </joint>
+  </ros2_control>
+
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <ros><namespace>$(arg robot_ns)</namespace></ros>
+      <parameters>$(arg controllers_yaml)</parameters>
+    </plugin>
+  </gazebo>
+
+</robot>

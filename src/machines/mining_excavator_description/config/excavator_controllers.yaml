@@ -1,0 +1,44 @@
+# ros2_control controllers for the mining excavator in Gazebo (gz_ros2_control).
+# '/**/' matches any namespace, so the same file serves every excavator in the fleet.
+# (Each node needs its own top-level key: a YAML map keeps only the last of repeated keys.)
+#  - track_drive_controller: skid-steer tracks from a body twist on
+#    ~/track_drive_controller/cmd_vel (geometry_msgs/TwistStamped on Jazzy). Its wheel
+#    odometry is published but not on /tf: the fleet uses Gazebo's world-frame /<ns>/odom.
+#  - arm_trajectory_controller: swing, boom, stick and bucket position trajectories.
+/**/controller_manager:
+  ros__parameters:
+    update_rate: 100
+    use_sim_time: true
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    track_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+    arm_trajectory_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+/**/track_drive_controller:
+  ros__parameters:
+    use_sim_time: true
+    left_wheel_names: ["front_left_wheel_joint", "rear_left_wheel_joint"]
+    right_wheel_names: ["front_right_wheel_joint", "rear_right_wheel_joint"]
+    wheel_separation: 2.3
+    wheel_radius: 0.35
+    publish_rate: 20.0
+    enable_odom_tf: false
+    cmd_vel_timeout: 0.5
+    linear.x.max_velocity: 1.2
+    linear.x.min_velocity: -1.2
+    angular.z.max_velocity: 0.6
+    angular.z.min_velocity: -0.6
+
+/**/arm_trajectory_controller:
+  ros__parameters:
+    use_sim_time: true
+    joints:
+      - cab_swing_joint
+      - boom_joint
+      - stick_joint
+      - bucket_joint
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    allow_partial_joints_goal: true

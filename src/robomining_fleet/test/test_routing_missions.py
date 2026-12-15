@@ -90,3 +90,41 @@ def test_ramp_traffic_keeps_right(site_map):
         assert math.dist(down_at[n][:2], up_at[n][:2]) > 0.45 * width
     # the end of a route is exact
     assert down.waypoints[-1] == g.xyz("ramp_bottom")
+
+
+def test_excavate_is_one_stop_and_one_action(site_map):
+    g = SiteGraph(site_map)
+    t = Task.from_dict({"id": "x", "type": "excavate",
+                        "params": {"truck": "hauler_01", "passes": 3, "dig": 10.0, "load": 12.0}})
+    assert t.capability == "excavate"
+    plan = plan_for(t, g, "ground", g.xyz("dig_face"))
+    assert plan.route == ["dig_face"]
+    assert plan.actions == ["excavate=hauler_01*3"] and plan.durations == [66.0]
+    with pytest.raises(ValueError, match="truck"):
+        Task.from_dict({"id": "x", "type": "excavate", "params": {}})
+
+
+def test_truck_runs_in_and_out_straight(site_map):
+    g = SiteGraph(site_map)
+    spot = plan_for(Task.from_dict({"id": "s", "type": "goto", "params": {
+        "node": "truck_load_point", "via": ["truck_load_entry"]}}), g, "ground", g.xyz("park_8"))
+    assert spot.route[-2:] == ["truck_load_entry", "truck_load_point"]
+    haul = plan_for(Task.from_dict({"id": "h", "type": "haul", "params": {
+        "load": "truck_load_point", "dump_via": ["truck_load_exit"], "dump": "rom_truck_dump"}}),
+        g, "ground", g.xyz("truck_load_point"))
+    i = haul.route.index("truck_load_exit")
+    assert haul.route[i - 1] == "truck_load_point" and haul.actions[i - 1] == "load"
+    assert haul.route[-1] == "rom_truck_dump" and haul.actions[-1] == "dump"
+
+
+def test_machines_keep_nearer_the_ramp_centreline(site_map):
+    g = SiteGraph(site_map)
+    t = Task.from_dict({"id": "d", "type": "goto", "params": {"node": "ramp_bottom"}})
+    small = plan_for(t, g, "ground", g.xyz("ramp_top"))
+    big = plan_for(t, g, "ground", g.xyz("ramp_top"), lane_offset=1.0)
+    ramp = [i for i, n in enumerate(small.route) if g.zones.get(n) == "ramp" and n != small.route[-1]]
+    assert ramp
+    for i in ramp:
+        n = g.xyz(small.route[i])
+        assert math.dist(small.waypoints[i][:2], n[:2]) == pytest.approx(g.ramp_lane_offset, abs=1e-6)
+        assert math.dist(big.waypoints[i][:2], n[:2]) == pytest.approx(1.0, abs=1e-6)

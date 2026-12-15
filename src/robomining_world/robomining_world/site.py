@@ -85,6 +85,88 @@ class SiteLayout:
             return False
         return not any(o.inflated(2.0).segment_intersects(pa, pb) for o in self.obstacles)
 
+    # Dig area on the pit floor (excavator + hauler loading), see _dig_area. Distances in m.
+    DIG_FACE_R = 12.0      # excavator stands here, facing the muckpile further out
+    MUCKPILE_OUT = 6.0     # muckpile centre beyond the excavator (the arm reaches ~6.4 m)
+    BED_REACH = 5.3        # excavator swing axis -> truck bed centre (dumping reach)
+    BED_BEHIND = 1.5       # hauler bed centre behind its hinge (base_link)
+    TRUCK_RUN_IN = 10.0    # straight run into the load point, so the truck arrives lined up
+    TRUCK_RUN_OUT = 8.0    # and straight on out, before it turns for the ramp
+    DIG_CLEAR = 7.0        # ore samples stay this far from the dig area
+
+    def _dig_area(self, floor_z):
+        """Nodes for the excavator and the hauler it loads, clear of the ramp toe, the haul
+        and handoff points and (laid out before them) the ore samples:
+
+        * ``dig_face``: the excavator, facing a muckpile ``MUCKPILE_OUT`` further out;
+        * ``truck_load_point``: the hauler stops here, side-on to the excavator, with its bed
+          ``BED_REACH`` from the swing axis (the excavator swings round to load it);
+        * ``truck_load_entry``: ``TRUCK_RUN_IN`` back along the truck's line, so the
+          articulated hauler (it turns on a ~5 m radius, not on the spot) arrives lined up.
+          The truck's direction along the face is the one that needs the least turning
+          from the ramp exit;
+        * ``truck_load_exit``: ``TRUCK_RUN_OUT`` on along the line: the loaded truck drives
+          clear of the excavator before it turns for the ramp.
+
+        The excavator lives at the dig face (it is its home too), so nothing else is parked
+        in the truck's way.
+
+        The ore samples are then kept ``DIG_CLEAR`` away from all of it.
+        """
+        exit_xy = np.array(self.nodes["ramp_exit"][:2])
+        toe = np.array(self.nodes["ramp_bottom"][:2])
+        others = [np.array(self.nodes[n][:2]) for n, z in self.zones.items() if z == "floor"]
+        R = self.DIG_FACE_R
+
+        def layout(a, sign):
+            r_hat = np.array([math.cos(a), math.sin(a)])
+            t_dir = sign * np.array([-math.sin(a), math.cos(a)])   # the truck's heading
+            face = r_hat * R
+            bed = face - r_hat * self.BED_REACH
+            load = bed + t_dir * self.BED_BEHIND                    # the bed trails the hinge
+            entry = load - t_dir * self.TRUCK_RUN_IN
+            exit_ = load + t_dir * self.TRUCK_RUN_OUT
+            pile = r_hat * (R + self.MUCKPILE_OUT)
+            return dict(face=face, bed=bed, load=load, entry=entry, exit=exit_, pile=pile, t=t_dir, r=r_hat)
+
+        def lane(L):  # the truck's whole line, run-in to run-out
+            return [L["load"] + L["t"] * d for d in np.linspace(-self.TRUCK_RUN_IN, self.TRUCK_RUN_OUT, 7)]
+
+        def score(a, sign):
+            L = layout(a, sign)
+            pts = [L["face"], L["pile"], *lane(L)]
+            room = min(np.linalg.norm(p - o) for p in pts for o in others)
+            # the truck's line stays well inside the pit floor (it is 2.6 m wide)
+            room = min(room, self.pit.floor_radius - 3.0 - max(np.linalg.norm(q) for q in lane(L)))
+            arrive = L["entry"] - exit_xy
+            turn = abs(math.atan2(arrive[0] * L["t"][1] - arrive[1] * L["t"][0], float(arrive @ L["t"])))
+            # room first (capped: past 8 m more is no better), then the gentlest turn in
+            return min(room, 8.0) - 6.0 * turn, room
+
+        a_toe = math.atan2(toe[1], toe[0])
+        cands = [(a_toe + math.radians(d), sg) for d in range(100, 265, 5) for sg in (1, -1)]
+        a, sign = max(cands, key=lambda c: score(*c)[0])
+        L = layout(a, sign)
+        self._add("dig_face", (*L["face"], floor_z), "floor")
+        self._add("truck_load_entry", (*L["entry"], floor_z), "floor")
+        self._add("truck_load_point", (*L["load"], floor_z), "floor")
+        self._add("truck_load_exit", (*L["exit"], floor_z), "floor")
+        self._dig_pts = [L["face"], L["pile"], L["bed"], *lane(L), *self._u_turn(L["exit"], L["t"], exit_xy)]
+        self._muckpile = {"center": tuple(float(v) for v in L["pile"]),
+                          "z": floor_z, "radius": 3.0, "height": 2.2}
+
+    TRUCK_TURN_R = 5.0     # the hauler's turning radius at full lock, with a margin
+
+    def _u_turn(self, at, heading, towards):
+        """Points on the circle the hauler sweeps turning round at ``at`` (heading
+        ``heading``) to head for ``towards``: it turns the shorter way."""
+        d = towards - at
+        left = heading[0] * d[1] - heading[1] * d[0] > 0
+        n = np.array([-heading[1], heading[0]]) * (1 if left else -1)
+        c = at + n * self.TRUCK_TURN_R
+        return [c + self.TRUCK_TURN_R * np.array([math.cos(t), math.sin(t)])
+                for t in np.linspace(0, 2 * math.pi, 12, endpoint=False)]
+
     # --------------------------------------------------------------- build
     def build(self) -> "SiteLayout":
         p, s = self.pit, self.site
@@ -112,13 +194,21 @@ class SiteLayout:
             side = -side
         self._add("handoff_point", (*handoff, floor_z), "floor")
         self._add("haul_load_point", (*(handoff + 7.0 * side), floor_z), "floor")
+        self._dig_area(floor_z)
         rng = random.Random(s.random_seed)
+        tries = 0
         while len(self.samples) < s.num_ore_samples:
+            tries += 1
+            if tries > 10000:
+                raise ValueError("no room for the ore samples on the pit floor; raise "
+                                 "floor_radius or lower num_ore_samples")
             r = rng.uniform(8.0, p.floor_radius - 6.0)
             a = rng.uniform(0, 2 * math.pi)
             xy = np.array([r * math.cos(a), r * math.sin(a)])
             if np.linalg.norm(xy - bottom[:2]) < 18.0:  # keep the ramp toe clear
                 continue
+            if min(np.linalg.norm(xy - p) for p in self._dig_pts) < self.DIG_CLEAR:
+                continue  # keep the excavator's swing and the hauler's run-in clear
             i = len(self.samples) + 1
             self.samples.append((float(xy[0]), float(xy[1]), floor_z))
             # robots stop 1.5 m short of the rock, on the side facing the centre
@@ -163,6 +253,7 @@ class SiteLayout:
             "haul_road": {"start": (rim, 0.0), "end": (rom_x - rsx / 2, 0.0), "width": p.ramp_width},
             "staging_area": {"center": (stage_x, stage_y), "size": (stage_sx, stage_sy)},
         }
+        self.structures["muckpile"] = self._muckpile
         self.obstacles = [
             Rect("crusher", crusher_x, 0.0, 10.0, 10.0),
             Rect("conveyor", (conv_x0 + conv_x1) / 2, 0.0, conv_x1 - conv_x0, 2.0),
@@ -180,6 +271,8 @@ class SiteLayout:
             "staging_sw": (stage_x - stage_sx / 2 - 4, stage_y - stage_sy / 2 - 4),
             "staging_se": (stage_x + stage_sx / 2 + 4, stage_y - stage_sy / 2 - 4),
             "rom_dump": (rom_x, -rsy / 4),
+            # the hauler tips here: its load slides off ~5 m behind it, clear of rom_dump
+            "rom_truck_dump": (rom_x + rsx / 4, -rsy / 4),
             "rom_ne": (rom_x + rsx / 2 - 3, rsy / 2 - 3),
             "rom_nw": (rom_x - rsx / 2 + 3, rsy / 2 - 3),
             "rom_sw": (rom_x - rsx / 2 + 3, -rsy / 2 + 3),

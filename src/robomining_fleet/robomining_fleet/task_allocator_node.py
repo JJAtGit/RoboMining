@@ -87,7 +87,8 @@ class TaskAllocator(Node):
     def _dispatch(self, task_id: str, robot_id: str):
         rec, robot = self.book.tasks[task_id], self.robots[robot_id]
         cfg = self.fleet[robot_id]
-        plan = plan_for(rec.task, self.graph, robot.kind, robot.pose, cfg["cruise_altitude"])
+        plan = plan_for(rec.task, self.graph, robot.kind, robot.pose, cfg["cruise_altitude"],
+                        cfg.get("ramp_lane_offset"))
         goal = ExecuteTask.Goal()
         goal.task_id, goal.task_type = task_id, rec.task.type
         goal.route = [str(n) for n in plan.route]

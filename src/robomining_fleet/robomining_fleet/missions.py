@@ -5,8 +5,14 @@ Task types (RoboMining.pdf Phase 3 Steps 2-3):
   patrol   loop over named nodes (e.g. ROM pad corners)
   inspect  visit nodes and dwell at each (crusher, conveyor, leach pad)
   sample   G1: walk to a sample site, collect, carry to the drop zone, place
-  haul     UGV: drive to the load point, load, drive to the dump point, dump
-  goto     move to a node
+  haul     UGV / hauler: drive to the load point, load, drive to the dump point, dump
+           (params.load_via / dump_via: nodes to pass on the way to the load / dump point,
+           e.g. a straight run-in and run-out for the articulated hauler)
+  goto     move to a node (params.via: nodes to pass first)
+  excavate excavator: at the dig face, ``passes`` x (dig the muckpile, swing round and
+           tip the bucket into ``truck``'s bed), as one action "excavate=<truck>*<passes>"
+           lasting passes x (dig + load) s; the truck must already be there, so make the
+           task depend on the truck's goto
   follow   drone: keep station behind and above another robot until it has parked
            (params: target, height, behind); the allocator ends the task
 """
@@ -19,7 +25,8 @@ from .routing import SiteGraph
 
 # capability required by default for each task type
 TASK_CAPABILITY = {"survey": "survey", "patrol": "patrol", "inspect": "inspect",
-                   "sample": "sample", "haul": "haul", "goto": None, "follow": "follow"}
+                   "sample": "sample", "haul": "haul", "goto": None, "follow": "follow",
+                   "excavate": "excavate"}
 
 
 @dataclass
@@ -49,6 +56,8 @@ class Task:
             raise ValueError(f"task {d['id']}: unknown type {d['type']}")
         if d["type"] == "follow" and "target" not in d.get("params", {}):
             raise ValueError(f"task {d['id']}: follow needs params.target (a robot name)")
+        if d["type"] == "excavate" and "truck" not in d.get("params", {}):
+            raise ValueError(f"task {d['id']}: excavate needs params.truck (the hauler to load)")
         return cls(id=d["id"], type=d["type"], params=d.get("params", {}),
                    depends_on=list(d.get("depends_on", [])), priority=int(d.get("priority", 0)),
                    capability=d.get("capability", TASK_CAPABILITY[d["type"]]),
@@ -70,10 +79,19 @@ def task_stops(task: Task, graph: SiteGraph) -> list[Stop]:
                 Stop(p.get("handoff", "handoff_point"), "place_sample", d / 2)]
     if task.type == "haul":
         d = float(p.get("duration", 4.0))
-        return [Stop(p.get("load", "haul_load_point"), "load", d),
-                Stop(p.get("dump", "rom_dump"), "dump", d)]
+        return ([Stop(n) for n in p.get("load_via", [])]
+                + [Stop(p.get("load", "haul_load_point"), "load", d)]
+                + [Stop(n) for n in p.get("dump_via", [])]
+                + [Stop(p.get("dump", "rom_dump"), "dump", float(p.get("dump_duration", d)))])
     if task.type == "goto":
-        return [Stop(p["node"], land=bool(p.get("land", False)))]
+        return [Stop(n) for n in p.get("via", [])] + [Stop(p["node"], land=bool(p.get("land", False)))]
+    if task.type == "excavate":
+        # one stop and one action for the whole job: the excavator stays put while it
+        # works (re-approaching the same spot between passes would mean small, slow turns
+        # of a 17 t machine); its driver splits the time into dig and load passes
+        passes = int(p.get("passes", 2))
+        each = float(p.get("dig", 10.0)) + float(p.get("load", 12.0))
+        return [Stop(p.get("site", "dig_face"), f"excavate={p['truck']}*{passes}", passes * each)]
     if task.type == "follow":
         return []  # no fixed route: the agent tracks the target live
     raise ValueError(task.type)
@@ -101,7 +119,8 @@ class Plan:
     cost: float            # path length, metres
 
 
-def plan_for(task: Task, graph: SiteGraph, robot_kind: str, start_pos, cruise_altitude: float = 35.0) -> Plan:
+def plan_for(task: Task, graph: SiteGraph, robot_kind: str, start_pos, cruise_altitude: float = 35.0,
+             lane_offset: float | None = None) -> Plan:
     """Expand a task into a waypoint plan for a robot currently at ``start_pos``."""
     stops = task_stops(task, graph)
     route, wps, acts, durs = [], [], [], []
@@ -135,7 +154,7 @@ def plan_for(task: Task, graph: SiteGraph, robot_kind: str, start_pos, cruise_al
             # skip a leading node we are already standing on
             if len(path) > 1 and math.dist(pos, graph.xyz(path[0])) < 2.0:
                 path = path[1:]
-            pts = keep_right(graph, path, pos)
+            pts = keep_right(graph, path, pos, lane_offset)
             for i, n in enumerate(path):
                 last = i == len(path) - 1
                 route.append(n)
@@ -146,15 +165,17 @@ def plan_for(task: Task, graph: SiteGraph, robot_kind: str, start_pos, cruise_al
     return Plan(route, wps, acts, durs, cost)
 
 
-def keep_right(graph: SiteGraph, path: list[str], start) -> list[tuple]:
+def keep_right(graph: SiteGraph, path: list[str], start, offset: float | None = None) -> list[tuple]:
     """Waypoints for a ground route, shifted to the right-hand lane on the haul ramp.
 
     Robots going up and down the ramp would otherwise meet head-on on its centreline (a hauler
     at 3 m/s knocked a walking G1 over). Ramp nodes move ``graph.ramp_lane_offset`` to the right
-    of the direction of travel; the final node of a route stays exact.
+    of the direction of travel; the final node of a route stays exact. ``offset`` overrides
+    it for one robot: the wide, slow-turning mining machines keep nearer the centreline, or
+    they swing out onto the ramp's cut shoulder on the bends.
     """
     xyz = [graph.xyz(n) for n in path]
-    off = graph.ramp_lane_offset
+    off = graph.ramp_lane_offset if offset is None else offset
     out = []
     for i, (n, p) in enumerate(zip(path, xyz)):
         if off <= 0 or graph.zones.get(n) != "ramp" or i == len(path) - 1:

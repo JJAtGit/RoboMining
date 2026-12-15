@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 import yaml
 
 from robomining_world.generate import generate
+from robomining_world.robots import MACHINE_TYPES
 
 HERE = os.path.dirname(__file__)
 PARAMS = os.path.join(HERE, "..", "config", "mine_params.yaml")
@@ -18,7 +19,8 @@ def test_generate_outputs(tmp_path):
     with open(FLEET) as f:
         fleet = yaml.safe_load(f)["robots"]
     for robot in fleet:
-        assert robot["name"] in models
+        # the excavator and hauler are spawned at launch from their URDFs
+        assert (robot["name"] in models) != (robot["type"] in MACHINE_TYPES)
     assert {"open_pit_terrain", "primary_crusher", "heap_leach_pad", "conveyor"} <= models
     assert os.path.getsize(r["mesh"]) > 0
 
@@ -28,7 +30,14 @@ def test_generate_outputs(tmp_path):
     bridges = yaml.safe_load(open(r["bridge"]))
     topics = {b["ros_topic_name"] for b in bridges}
     for robot in fleet:
-        assert f"/{robot['name']}/cmd_vel" in topics and f"/{robot['name']}/odom" in topics
+        assert f"/{robot['name']}/odom" in topics
+        if robot["type"] in MACHINE_TYPES:
+            # driven through ros2_control (mining_machines), not a Gazebo velocity plugin
+            assert f"/{robot['name']}/cmd_vel" not in topics
+            assert f"/{robot['name']}/lidar/points" in topics
+        else:
+            assert f"/{robot['name']}/cmd_vel" in topics
+    assert "/hauler_01/ore/detach" in topics
     assert "/clock" in topics
 
 
@@ -38,7 +47,10 @@ def test_fleet_starts_parked_together(tmp_path):
     site = yaml.safe_load(open(r["site_map"]))
     homes = [x["home"] for x in robots]
     assert len(set(homes)) == len(homes)                 # one slot each
-    assert all(h in site["parking"] for h in homes)
+    # the excavator lives at its dig face in the pit; everyone else parks up top
+    assert [x["home"] for x in robots if x["type"] == "excavator"] == ["dig_face"]
+    robots = [x for x in robots if x["type"] != "excavator"]
+    assert all(x["home"] in site["parking"] for x in robots)
     xy = [x["pose"][:2] for x in robots]
     assert max(math.dist(a, b) for a in xy for b in xy) < 20.0
     assert all(x["pose"][2] > 0.0 for x in robots)       # all on the surface
@@ -145,7 +157,7 @@ def test_legged_mode_leaves_unitree_robots_to_launch(tmp_path):
         assert r["name"] in sensors and "<gazebo reference=" in sensors[r["name"]]
         assert r["max_linear_speed"] <= 1.0
     for r in robots:
-        if r["type"] not in ("go2", "a2", "g1"):
+        if r["type"] not in ("go2", "a2", "g1", *MACHINE_TYPES):
             assert r["name"] in models and not r.get("legged")
     assert float(root.find("world/physics/max_step_size").text) == 0.001
     with open(res["bridge"]) as f:
@@ -206,3 +218,39 @@ def test_m350_payload_profiles():
     assert head_sensors("full") == ((30, 1920, 1080), (360, 32, 250.0))
     with pytest.raises(ValueError, match="payload"):
         robot_sdf("m", "m350", (0, 0, 1, 0, 0, 0), "huge")
+
+
+def test_dig_area_for_the_excavator_and_hauler(tmp_path):
+    """The excavator's dig face, the truck's straight lane past it and the muckpile: the bed
+    of a truck at the load point is in the arm's dumping reach, and the ore samples (and
+    the G1 collecting them) stay clear of the swinging arm and the truck's turn."""
+    import numpy as np
+    from robomining_world.site import SiteLayout
+
+    r = generate(PARAMS, FLEET, str(tmp_path))
+    site = yaml.safe_load(open(r["site_map"]))
+    xy = {n: np.array(v["xyz"][:2]) for n, v in site["nodes"].items()}
+    floor_r = r["pit"].floor_radius
+    for n in ("dig_face", "truck_load_entry", "truck_load_point", "truck_load_exit"):
+        assert site["nodes"][n]["zone"] == "floor" and np.linalg.norm(xy[n]) < floor_r - 3.0
+    # entry -> load -> exit is one straight line
+    t1 = xy["truck_load_point"] - xy["truck_load_entry"]
+    t2 = xy["truck_load_exit"] - xy["truck_load_point"]
+    assert abs(t1[0] * t2[1] - t1[1] * t2[0]) / (np.linalg.norm(t1) * np.linalg.norm(t2)) < 1e-3
+    t = t1 / np.linalg.norm(t1)
+    bed = xy["truck_load_point"] - t * SiteLayout.BED_BEHIND
+    assert np.linalg.norm(bed - xy["dig_face"]) == pytest_approx(SiteLayout.BED_REACH, rel=1e-3)
+    # the muckpile lies on the far side of the excavator from the truck
+    pile = np.array(site["structures"]["muckpile"]["center"])
+    assert np.dot(pile - xy["dig_face"], bed - xy["dig_face"]) < 0
+    for s in site["ore_samples"]:
+        x, y = s["xyz"][:2]
+        for n in ("dig_face", "truck_load_point", "truck_load_entry", "truck_load_exit"):
+            assert np.linalg.norm(np.array([x, y]) - xy[n]) > 5.0
+    world = open(r["world"]).read()
+    assert '<model name="muckpile">' in world
+
+
+def pytest_approx(v, rel=1e-6):
+    import pytest
+    return pytest.approx(v, rel=rel)

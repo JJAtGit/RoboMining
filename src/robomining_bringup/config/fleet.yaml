@@ -6,6 +6,7 @@
 # rows of slots: park_1..park_4 (south row, entered from the south) and
 # park_5..park_8 (north row, entered from the north). spawn.node picks a slot;
 # robots without one get the next free slot. yaw_deg 90 = facing north.
+# The excavator lives in the pit: its home is its dig face on the pit floor.
 #
 # Optional per-robot overrides: capabilities, max_linear_speed,
 # max_angular_speed, cruise_altitude (drones, metres above the surface).
@@ -31,7 +32,15 @@ robots:
     type: g1                # Unitree G1 EDU - manipulation / ore sampling
     spawn: {node: park_5, yaw_deg: 90}   # the slot nearest the ramp: it walks furthest
 
+  - name: excavator_01
+    type: excavator         # mining excavator (tracks, 360 deg swing, boom/stick/bucket)
+    spawn: {node: dig_face, yaw_deg: -60}   # lives at its dig face on the pit floor, facing the muckpile
+
+  - name: hauler_01
+    type: hauler            # articulated haul truck with a tipping dump bed
+    spawn: {node: park_8, yaw_deg: 90}
+
   # Optional heavy-lift drone (DJI FlyCart 30). Uncomment to add it.
   # - name: flycart_01
   #   type: flycart30
-  #   spawn: {node: park_8, yaw_deg: 90}
+  #   spawn: {node: park_7, yaw_deg: 90}

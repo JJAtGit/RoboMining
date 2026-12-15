@@ -31,11 +31,39 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from robomining_world.generate import generate
-from robomining_world.robots import ROBOT_TYPES
+from robomining_world.robots import MACHINE_LIDAR, ROBOT_TYPES
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from gz_env import clean_gz_env  # noqa: E402
 from legged import has_policy, robot_actions  # noqa: E402
+from machines import machine_actions  # noqa: E402
+
+
+def _after(spawners: list, then: list, delay: float, note: str) -> list:
+    """Run ``then`` once every process in ``spawners`` (controller spawners) has exited,
+    after ``delay`` s; at once if there are none.
+
+    Used to start the mission only when all the robots are up (a walking robot that sets
+    off while another robot's controllers are being switched on misses policy steps and
+    can fall), plus ``READY_DELAY`` for the last ones to come off their gantries."""
+    if not then:
+        return []
+    if not spawners:
+        # nothing to wait for; the mission still gives Gazebo time to load the terrain
+        return [TimerAction(period=delay, actions=then)] if delay > 0 else then
+    pending = set(id(s) for s in spawners)
+
+    def done(event, _context):
+        pending.discard(id(event.action))
+        if pending:
+            return None
+        out = [LogInfo(msg=f"[robomining] {note}")]
+        return out + ([TimerAction(period=delay, actions=then)] if delay > 0 else then)
+
+    return [RegisterEventHandler(OnProcessExit(target_action=s, on_exit=done)) for s in spawners]
+
+
+READY_DELAY = 5.0
 
 
 def _setup(context, *args, **kwargs):
@@ -66,24 +94,37 @@ def _setup(context, *args, **kwargs):
         Node(package="ros_gz_bridge", executable="parameter_bridge", name="gz_bridge", output="screen",
              parameters=[{"config_file": res["bridge"], "use_sim_time": True}]),
     ]
+    # Each ros2_control robot's controller spawner, see _after. Switching controllers on
+    # stalls the sim for a moment, which a walking robot coming off its gantry (or walking)
+    # may not survive; the machines don't mind. So the machines come up first, then the
+    # walking robots, then (once they are all up) the mission.
+    machine_spawners, spawners, walking = [], [], []
     for r in robots:
-        if r.get("legged"):
-            actions += robot_actions(r, lc("world_name"), lc("gait"), legged_sensors.get(r["name"], ""))
+        if r.get("machine"):
+            actions += machine_actions(r, lc("world_name"), MACHINE_LIDAR[lc("payload")][r["type"]],
+                                       res["layout"].structures.get("muckpile", {}).get("center"),
+                                       machine_spawners)
+        elif r.get("legged"):
+            walking += robot_actions(r, lc("world_name"), lc("gait"), legged_sensors.get(r["name"], ""),
+                                     spawners)
+    actions += _after(machine_spawners, walking, 0.0, "machines up; spawning the walking robots")
+    spawners += machine_spawners
     agents = [
         Node(package="robomining_fleet", executable="robot_agent", namespace=r["name"],
              name="robot_agent", output="screen",
              parameters=[{"use_sim_time": True, "robot_id": r["name"], "robot_type": r["type"],
                           "kind": r["kind"], "capabilities": r["capabilities"],
                           "max_linear_speed": float(r["max_linear_speed"]),
-                          "max_angular_speed": float(r["max_angular_speed"])}])
+                          "max_angular_speed": float(r["max_angular_speed"]),
+                          **({"goal_tolerance": float(r["goal_tolerance"])} if "goal_tolerance" in r else {})}])
         for r in robots
     ]
     allocator = Node(package="robomining_fleet", executable="task_allocator", name="task_allocator",
                      output="screen", condition=IfCondition(LaunchConfiguration("run_mission")),
                      parameters=[{"use_sim_time": True, "site_map": res["site_map"],
                                   "fleet": res["fleet"], "mission": lc("mission")}])
-    # give Gazebo time to load the terrain before agents start sending commands
-    actions.append(TimerAction(period=5.0, actions=agents + [allocator]))
+    actions += _after(spawners, agents + [allocator], READY_DELAY,
+                      f"all robots up; mission starts in {READY_DELAY:.0f} s")
     if lc("gui") == "true":
         # Separate GUI process: closing or crashing it leaves the simulation running.
         gui = ExecuteProcess(cmd=["gz", "sim", "-g"], output="screen", name="gz_gui", env=env)
