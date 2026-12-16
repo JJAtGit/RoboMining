@@ -15,5 +15,6 @@ setup(
     description="Multi-robot task allocation and robot agents for RoboMining.",
     license="Apache-2.0",
     tests_require=["pytest"],
-    entry_points={"console_scripts": ["robot_agent = robomining_fleet.robot_agent_node:main", "task_allocator = robomining_fleet.task_allocator_node:main"]},
+    entry_points={"console_scripts": ["robot_agent = robomining_fleet.robot_agent_node:main", "task_allocator = robomining_fleet.task_allocator_node:main",
+                                      "llm_commander = robomining_fleet.llm_commander_node:main"]},
 )

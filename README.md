@@ -340,6 +340,40 @@ ros2 topic pub -r 10 /hauler_01/cmd_vel geometry_msgs/msg/Twist "{linear: {x: 2.
 ros2 topic pub -1 /excavator_01/arm_gesture std_msgs/msg/String "{data: 'dig:10.0'}"
 ```
 
+### Natural-language commands (DeepSeek)
+
+`llm_commander` (in `robomining_fleet`) drives the robots from plain-English commands. It
+subscribes to `/llm_prompt` (`std_msgs/String`) and sends each prompt to DeepSeek's chat API
+(`deepseek-chat`) in JSON output mode. The prompt lists the robots with their speed limits and
+whether they are busy. The answer is a JSON plan: a short reply plus velocity commands
+(`robot`, `linear_x`, `linear_y`, `linear_z`, `angular_z`, `duration`). The plan is checked before
+anything moves, then sent as `Twist` on each robot's `/<robot>/cmd_vel` at 10 Hz, followed by a
+zero:
+
+| | |
+|---|---|
+| Targets | a robot name, `all`, `ground` or `air` |
+| Order | one robot's commands run in turn; different robots move at once |
+| Limits | speeds clamped to each robot's limits; ground robots get only forward speed and yaw rate; 30 s max per command |
+| Busy robots | robots running a mission task are left alone unless named (`allow_busy:=true` to override) |
+| Stop | `stop`, `halt` or `all stop` stops every robot at once, without asking the LLM; a new prompt replaces the running one |
+| Feedback | `/llm_response` (`std_msgs/String`, JSON): the LLM's reply, the commands sent, any warnings |
+
+The API key is `DEEPSEEK_API_KEY` from the environment or, failing that, from a `.env` file in
+the current directory or the workspace root (`DEEPSEEK_API_KEY=sk-...`). `.env` is git-ignored and
+the key is never logged.
+
+```bash
+ros2 launch robomining_bringup mine_sim.launch.py run_mission:=false llm:=true
+ros2 topic pub --once /llm_prompt std_msgs/msg/String "{data: 'drive the Go2 forward 3 m, then turn it around'}"
+ros2 topic echo /llm_response
+```
+
+Run it with the demo mission too (`llm:=true` alone): it then only moves idle robots unless you
+name one. On its own: `ros2 run robomining_fleet llm_commander --ros-args -p use_sim_time:=true`.
+Robots it finds only through `/fleet/status` (no `fleet` parameter) get cautious 0.5 m/s and 0.5 rad/s
+limits.
+
 ## Demo mission
 
 [`mission_demo.yaml`](src/robomining_bringup/config/mission_demo.yaml), from brief Phase 3

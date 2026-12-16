@@ -13,3 +13,4 @@ src/unitree/*_description/LICENSE.unitree
 isaac/assets/
 isaac/logs/
 artifacts/
+.env

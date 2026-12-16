@@ -16,6 +16,7 @@ camera_view
         open a window (rqt_image_view) on each drone's gimbal camera: what the M350 is
         looking at. Defaults to the value of gui.
 """
+import json
 import os
 import sys
 
@@ -123,7 +124,13 @@ def _setup(context, *args, **kwargs):
                      output="screen", condition=IfCondition(LaunchConfiguration("run_mission")),
                      parameters=[{"use_sim_time": True, "site_map": res["site_map"],
                                   "fleet": res["fleet"], "mission": lc("mission")}])
-    actions += _after(spawners, agents + [allocator], READY_DELAY,
+    # natural-language driving through DeepSeek (llm:=true; needs DEEPSEEK_API_KEY)
+    llm = Node(package="robomining_fleet", executable="llm_commander", name="llm_commander", output="screen",
+               condition=IfCondition(LaunchConfiguration("llm")),
+               parameters=[{"use_sim_time": True, "fleet": json.dumps([
+                   {k: r[k] for k in ("name", "type", "kind", "max_linear_speed", "max_angular_speed")}
+                   for r in robots])}])
+    actions += _after(spawners, agents + [allocator, llm], READY_DELAY,
                       f"all robots up; mission starts in {READY_DELAY:.0f} s")
     if lc("gui") == "true":
         # Separate GUI process: closing or crashing it leaves the simulation running.
@@ -146,6 +153,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("gui", default_value="true", description="start the Gazebo GUI"),
         DeclareLaunchArgument("run_mission", default_value="true", description="start the task allocator"),
+        DeclareLaunchArgument("llm", default_value="false",
+                              description="start the DeepSeek LLM commander (/llm_prompt -> cmd_vel); "
+                                          "needs DEEPSEEK_API_KEY"),
         DeclareLaunchArgument("mine_params", default_value=os.path.join(world, "config", "mine_params.yaml")),
         DeclareLaunchArgument("fleet", default_value=os.path.join(bringup, "config", "fleet.yaml")),
         DeclareLaunchArgument("mission", default_value=os.path.join(bringup, "config", "mission_demo.yaml")),
