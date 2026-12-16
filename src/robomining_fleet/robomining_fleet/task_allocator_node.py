@@ -2,11 +2,15 @@
 
 * reads    site_map.yaml, fleet_resolved.yaml, mission.yaml   (parameters)
 * listens  /fleet/status       RobotStatus from every robot agent
+* listens  /fleet/add_tasks    std_msgs/String, JSON {"tasks": [mission-format tasks]}: queued
+                               at run time (the VLM orchestrator sends these); mission:=none
+                               starts with no tasks and waits for them
 * sends    /<robot>/execute_task goals (ExecuteTask action)
 * publishes /fleet/tasks       TaskState on every task state change
 """
 from __future__ import annotations
 
+import json
 import signal
 
 import yaml
@@ -14,6 +18,7 @@ import rclpy
 from geometry_msgs.msg import Point
 from rclpy.action import ActionClient
 from rclpy.node import Node
+from std_msgs.msg import String
 
 from robomining_interfaces.action import ExecuteTask
 from robomining_interfaces.msg import RobotStatus, TaskState
@@ -38,13 +43,17 @@ class TaskAllocator(Node):
 
         self.graph = SiteGraph(_load(site_map))
         self.fleet = {r["name"]: r for r in _load(fleet)["robots"]}
-        self.book = TaskBook.from_mission(
-            _load(mission), homes={n: r["home"] for n, r in self.fleet.items() if "home" in r})
+        if mission and mission.lower() != "none":
+            self.book = TaskBook.from_mission(
+                _load(mission), homes={n: r["home"] for n, r in self.fleet.items() if "home" in r})
+        else:   # no mission: wait for tasks on /fleet/add_tasks
+            self.book = TaskBook()
         self.robots = {n: RobotInfo(n, r["kind"], r["capabilities"]) for n, r in self.fleet.items()}
         self.last_seen: dict[str, int] = {}
         self.action_clients = {n: ActionClient(self, ExecuteTask, f"/{n}/execute_task") for n in self.fleet}
         self.task_pub = self.create_publisher(TaskState, "/fleet/tasks", 10)
         self.create_subscription(RobotStatus, "/fleet/status", self._on_status, 50)
+        self.create_subscription(String, "/fleet/add_tasks", self._on_add_tasks, 10)
         self.create_timer(1.0, self._tick)
         self._done_logged = False
         self.goal_handles = {}    # task_id -> goal handle (to end follow tasks)
@@ -59,6 +68,25 @@ class TaskAllocator(Node):
         p = m.pose.position
         r.pose, r.state = (p.x, p.y, p.z), m.state
         self.last_seen[m.robot_id] = self.get_clock().now().nanoseconds
+
+    def _on_add_tasks(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+            tasks = data["tasks"] if isinstance(data, dict) else data
+            if not isinstance(tasks, list):
+                raise ValueError("expected {\"tasks\": [...]}")
+        except (ValueError, KeyError, TypeError) as e:
+            self.get_logger().error(f"/fleet/add_tasks: {e}")
+            return
+        added, problems = self.book.add(tasks, set(self.fleet))
+        for p in problems:
+            self.get_logger().warn(f"task not added: {p}")
+        if added:
+            src = data.get("source", "") if isinstance(data, dict) else ""
+            self.get_logger().info(f"added {len(added)} task(s){f' from {src}' if src else ''}: {', '.join(added)}")
+            self._done_logged = False
+            for tid in added:
+                self._publish(tid)
 
     def _cost(self, task, robot: RobotInfo) -> float:
         return plan_for(task, self.graph, robot.kind, robot.pose,
@@ -79,7 +107,7 @@ class TaskAllocator(Node):
                 gh.cancel_goal_async()
         for task_id, robot_id in allocate(self.book, self.robots, self._cost):
             self._dispatch(task_id, robot_id)
-        if self.book.complete() and not self._done_logged:
+        if self.book.tasks and self.book.complete() and not self._done_logged:
             ok = sum(r.state == SUCCEEDED for r in self.book.tasks.values())
             self.get_logger().info(f"MISSION COMPLETE: {ok}/{len(self.book.tasks)} tasks succeeded")
             self._done_logged = True

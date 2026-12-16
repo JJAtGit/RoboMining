@@ -130,7 +130,12 @@ def _setup(context, *args, **kwargs):
                parameters=[{"use_sim_time": True, "fleet": json.dumps([
                    {k: r[k] for k in ("name", "type", "kind", "max_linear_speed", "max_angular_speed")}
                    for r in robots])}])
-    actions += _after(spawners, agents + [allocator, llm], READY_DELAY,
+    # camera understanding and task orchestration through Gemini (vlm:=true; needs a Gemini key)
+    vlm = Node(package="robomining_vlm", executable="vlm", name="vlm", output="screen",
+               condition=IfCondition(LaunchConfiguration("vlm")),
+               parameters=[{"use_sim_time": True, "site_map": res["site_map"], "fleet": res["fleet"],
+                            "legged": lc("legged") == "true", "model": lc("vlm_model")}])
+    actions += _after(spawners, agents + [allocator, llm, vlm], READY_DELAY,
                       f"all robots up; mission starts in {READY_DELAY:.0f} s")
     if lc("gui") == "true":
         # Separate GUI process: closing or crashing it leaves the simulation running.
@@ -153,12 +158,18 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("gui", default_value="true", description="start the Gazebo GUI"),
         DeclareLaunchArgument("run_mission", default_value="true", description="start the task allocator"),
+        DeclareLaunchArgument("vlm", default_value="false",
+                              description="start the Gemini VLM node (/vlm/query: detect, point, spatial, "
+                                          "orchestrate); needs GEMINI_API_KEY"),
+        DeclareLaunchArgument("vlm_model", default_value="er",
+                              description="er (gemini-robotics-er-2-preview), fast (gemini-3.8-flash) or a model name"),
         DeclareLaunchArgument("llm", default_value="false",
                               description="start the DeepSeek LLM commander (/llm_prompt -> cmd_vel); "
                                           "needs DEEPSEEK_API_KEY"),
         DeclareLaunchArgument("mine_params", default_value=os.path.join(world, "config", "mine_params.yaml")),
         DeclareLaunchArgument("fleet", default_value=os.path.join(bringup, "config", "fleet.yaml")),
-        DeclareLaunchArgument("mission", default_value=os.path.join(bringup, "config", "mission_demo.yaml")),
+        DeclareLaunchArgument("mission", default_value=os.path.join(bringup, "config", "mission_demo.yaml"),
+                              description="mission file, or none to start with no tasks (e.g. for the VLM)"),
         DeclareLaunchArgument("world_name", default_value="open_pit_mine"),
         DeclareLaunchArgument("legged", default_value="true",
                               description="Go2/A2/G1 as walking Unitree models (false: wheeled stand-ins)"),

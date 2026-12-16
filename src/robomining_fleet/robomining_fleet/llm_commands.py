@@ -74,20 +74,27 @@ def env_file_candidates(start: str | None = None) -> list[str]:
         d = parent
 
 
-def api_key(var: str = API_KEY_ENV, env_file: str = "") -> tuple[str, str]:
+def api_key(var: str | tuple = API_KEY_ENV, env_file: str = "") -> tuple[str, str]:
     """The API key and where it came from: the environment, else the first ``.env`` that sets it.
-    Only that one line is read; nothing else in the file is loaded."""
-    if os.environ.get(var):
-        return os.environ[var], "environment"
+    ``var`` may be several names, tried in order. Only those lines are read; nothing else in
+    the file is loaded."""
+    names = (var,) if isinstance(var, str) else tuple(var)
+    for n in names:
+        if os.environ.get(n):
+            return os.environ[n], "environment"
     for path in ([env_file] if env_file else env_file_candidates()):
         try:
             with open(path) as f:
+                found = {}
                 for line in f:
                     k, sep, v = line.strip().removeprefix("export ").partition("=")
-                    if sep and k.strip() == var and v.strip():
-                        return v.strip().strip("'\""), path
+                    if sep and k.strip() in names and v.strip():
+                        found.setdefault(k.strip(), v.strip().strip("'\""))
         except OSError:
             continue
+        for n in names:
+            if n in found:
+                return found[n], path
     return "", ""
 
 

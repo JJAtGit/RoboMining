@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>robomining_vlm</name>
+  <version>0.1.0</version>
+  <description>Gemini vision-language node for RoboMining: object recognition, pointing, spatial
+    reasoning and multi-robot task orchestration from the robots' camera images.</description>
+  <maintainer email="dev@robomining.local">RoboMining</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>vision_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>robomining_interfaces</exec_depend>
+  <exec_depend>robomining_fleet</exec_depend>
+  <exec_depend>robomining_world</exec_depend>
+  <!-- google-genai (the official Gemini SDK) has no rosdep key; install it with pip (see the README) -->
+  <test_depend>python3-pytest</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

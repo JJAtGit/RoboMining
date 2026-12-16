@@ -66,6 +66,40 @@ class TaskBook:
                     priority=-1000, capability=None, return_home=True))
         return book
 
+    def add(self, tasks: list[dict], robots=None) -> tuple[list[str], list[str]]:
+        """Add tasks at run time (e.g. from the VLM orchestrator). Each must be valid, have a new
+        id, depend only on known tasks (or ones in this batch) and, if it names a robot, name
+        one of ``robots``. Returns (ids added, problems); invalid tasks are skipped."""
+        added, problems = [], []
+        batch = {str(d.get("id")) for d in tasks if isinstance(d, dict)}
+        for d in tasks:
+            try:
+                t = Task.from_dict(d)
+            except (ValueError, KeyError, TypeError) as e:
+                problems.append(f"{d.get('id', '?') if isinstance(d, dict) else d}: {e}")
+                continue
+            robot = t.params.get("robot")
+            if t.id in self.tasks:
+                problems.append(f"{t.id}: duplicate task id")
+            elif robots is not None and robot is not None and robot not in robots:
+                problems.append(f"{t.id}: unknown robot {robot}")
+            elif any(dep not in self.tasks and dep not in batch for dep in t.depends_on):
+                problems.append(f"{t.id}: depends on an unknown task")
+            else:
+                self.tasks[t.id] = TaskRecord(t)
+                added.append(t.id)
+        # drop tasks whose in-batch dependency was rejected
+        changed = True
+        while changed:
+            changed = False
+            for tid in list(added):
+                if any(dep not in self.tasks for dep in self.tasks[tid].task.depends_on):
+                    del self.tasks[tid]
+                    added.remove(tid)
+                    problems.append(f"{tid}: depends on a rejected task")
+                    changed = True
+        return added, problems
+
     def has_work_for(self, robot: "RobotInfo") -> bool:
         """True while some unfinished, unassigned work task could still go to ``robot``."""
         for rec in self.tasks.values():

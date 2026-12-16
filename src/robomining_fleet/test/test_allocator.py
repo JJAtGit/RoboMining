@@ -168,3 +168,22 @@ def test_follow_needs_a_target():
     from robomining_fleet.missions import Task
     with pytest.raises(ValueError):
         Task.from_dict({"id": "f", "type": "follow", "params": {}})
+
+
+def test_tasks_added_at_run_time():
+    from robomining_fleet.allocator import TaskBook
+    book = TaskBook.from_mission({"tasks": [{"id": "survey", "type": "survey"}]})
+    added, problems = book.add([
+        {"id": "vlm1_look", "type": "inspect", "params": {"robot": "go2_scout", "nodes": ["crusher_feed"]}},
+        {"id": "vlm1_home", "type": "goto", "params": {"robot": "go2_scout", "node": "park_3"},
+         "depends_on": ["vlm1_look", "survey"]},
+        {"id": "survey", "type": "goto", "params": {"node": "park_1"}},                 # id taken
+        {"id": "vlm1_x", "type": "goto", "params": {"robot": "nobody", "node": "park_1"}},
+        {"id": "vlm1_y", "type": "teleport", "params": {}},
+        {"id": "vlm1_z", "type": "goto", "params": {"node": "park_1"}, "depends_on": ["vlm1_x"]},
+        {"id": "vlm1_w", "type": "goto", "params": {"node": "park_1"}, "depends_on": ["ghost"]},
+    ], robots={"go2_scout", "m350_survey"})
+    assert added == ["vlm1_look", "vlm1_home"]
+    assert len(problems) == 5 and book.tasks["vlm1_home"].task.depends_on == ["vlm1_look", "survey"]
+    assert {r.task.id for r in book.ready()} == {"survey", "vlm1_look"}
+    assert TaskBook().complete()   # an empty book (mission:=none) has nothing to wait for

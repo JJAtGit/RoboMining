@@ -47,6 +47,7 @@ src/
   robomining_world/        procedural mine generator -> SDF world, terrain mesh, site graph, bridge config
   robomining_fleet/        task_allocator + robot_agent nodes; routing / mission / allocation / control (pure Python)
   robomining_bringup/      mine_sim.launch.py, fleet.yaml, mission_demo.yaml
+  robomining_vlm/          Gemini vision-language node: detect, point, spatial reasoning, task orchestration
   machines/                excavator and articulated hauler (from the artifacts/ URDFs)
     mining_excavator_description/  URDF + ros2_control config: tracks, 360° swing, boom/stick/bucket
     mining_hauler_description/     URDF + ros2_control config: centre-pivot steering, dump bed
@@ -67,6 +68,8 @@ docs/
 * `python3-numpy`, `python3-yaml`
 * For the Unitree models: `ros-jazzy-gz-ros2-control`, `ros-jazzy-ros2-controllers`
   (and optionally `ros-jazzy-ros2controlcli` for the `ros2 control` command)
+* For the Gemini VLM: `ros-jazzy-cv-bridge`, `ros-jazzy-vision-msgs`, `python3-opencv` and the
+  official SDK, which has no apt package: `pip install --user --break-system-packages google-genai`
 
 ## Build
 
@@ -374,6 +377,59 @@ name one. On its own: `ros2 run robomining_fleet llm_commander --ros-args -p use
 Robots it finds only through `/fleet/status` (no `fleet` parameter) get cautious 0.5 m/s and 0.5 rad/s
 limits.
 
+### Camera understanding and orchestration (Gemini)
+
+`robomining_vlm`'s `vlm` node gives the fleet a vision-language model: Gemini Robotics-ER 2
+(`gemini-robotics-er-2-preview`, the default; it is served on the `v1beta` API) or Gemini 3.8 Flash
+(`gemini-3.8-flash`, fast general multimodal). It subscribes to every robot camera
+(`/<robot>/<sensor>/image`, found automatically), turns the latest frame into JPEG (cv_bridge ->
+OpenCV) and sends it through the official `google-genai` SDK in JSON mode. Ask it on `/vlm/query`
+(`std_msgs/String`):
+
+| Query | What it does |
+|---|---|
+| `detect: haul trucks` | object recognition: labelled boxes on `/vlm/detections` (`vision_msgs/Detection2DArray`) |
+| `point: the excavator` | pointing: labelled points, placed in the world where possible |
+| `how far is the excavator from the rock pile?` (plain text) or `spatial: ...` | spatial reasoning: an answer with the points it refers to |
+| `orchestrate: send the A2 to inspect the excavator you can see` | multi-robot task orchestration: mission tasks queued with the task allocator |
+
+Add `@<camera>` to pick a camera (`@go2_scout point: the ramp`; a robot name means its first camera);
+the default is the M350's gimbal camera. JSON works too:
+`{"task": "point", "prompt": "the ramp", "camera": "go2_scout", "model": "fast"}` (`"dispatch": false`
+plans orchestration tasks without queueing them).
+
+Answers come back on `/vlm/result` (JSON: objects, points, answer, tasks, warnings, timing) and
+`/vlm/annotated` (the frame with the boxes and points drawn, e.g. in `rqt_image_view`).
+
+**Pointing in the world.** For the M350's gimbal camera (gimbal angles from
+`/<robot>/gimbal/joint_states`) and the wheeled robots' fixed cameras, each point is cast from the
+camera onto the ground (heights from the nearest site node) and reported with its world position
+and nearest site node; `/vlm/targets` (`geometry_msgs/PoseArray`, `world`) carries them. The walking
+robots' cameras ride on a moving torso, so their points stay in the image.
+
+**Orchestration.** The model gets the instruction, the camera images, every robot's type,
+capabilities, state, position and home, the site nodes and the task types, and answers with tasks
+in the mission format. Each is checked (task type, robot and capability, site nodes, dependencies)
+before it is queued on `/fleet/add_tasks`, which the task allocator now accepts at run time. A task
+can name a place by an image point instead of a node (it is mapped to the nearest site node), so
+"inspect what the drone sees" works. Without a mission, start the allocator empty with
+`mission:=none`.
+
+The key is `GEMINI_API_KEY` or `GOOGLE_API_KEY` (or `GEMENI_API_KEY`, as in this workspace's `.env`)
+from the environment or a `.env` file in the current directory or the workspace root.
+
+```bash
+ros2 launch robomining_bringup mine_sim.launch.py mission:=none vlm:=true    # vlm_model:=fast for Flash
+ros2 topic pub --once /vlm/query std_msgs/msg/String "{data: 'orchestrate: fly the survey drone over the pit floor centre'}"
+ros2 topic pub --once /vlm/query std_msgs/msg/String "{data: 'detect: machines and rock piles'}"
+ros2 topic echo /vlm/result
+ros2 run rqt_image_view rqt_image_view /vlm/annotated
+```
+
+Parameters: `model` (`er`, `fast` or a model name), `default_camera`, `cameras` (fixed topic list),
+`max_image_size` (1024 px), `jpeg_quality` (85), `max_items` (10), `temperature` (0.5),
+`thinking_budget` (-1: the model's default; 0 is fastest), `dispatch` (true).
+
 ## Demo mission
 
 [`mission_demo.yaml`](src/robomining_bringup/config/mission_demo.yaml), from brief Phase 3
@@ -432,7 +488,7 @@ shortest route. Dependencies, priorities and one retry are handled automatically
 ## Tests
 
 ```bash
-python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/machines/mining_machines/test src/unitree/test src/unitree/unitree_locomotion/test
+python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/machines/mining_machines/test src/unitree/test src/unitree/unitree_locomotion/test src/robomining_vlm/test
 ```
 
 ## Design notes
