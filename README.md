@@ -48,6 +48,7 @@ src/
   robomining_fleet/        task_allocator + robot_agent nodes; routing / mission / allocation / control (pure Python)
   robomining_bringup/      mine_sim.launch.py, fleet.yaml, mission_demo.yaml
   robomining_vlm/          Gemini vision-language node: detect, point, spatial reasoning, task orchestration
+ui/                        NiceGUI fleet test UI (fleet_test_ui.py) and its direct REST clients
   machines/                excavator and articulated hauler (from the artifacts/ URDFs)
     mining_excavator_description/  URDF + ros2_control config: tracks, 360° swing, boom/stick/bucket
     mining_hauler_description/     URDF + ros2_control config: centre-pivot steering, dump bed
@@ -70,6 +71,7 @@ docs/
   (and optionally `ros-jazzy-ros2controlcli` for the `ros2 control` command)
 * For the Gemini VLM: `ros-jazzy-cv-bridge`, `ros-jazzy-vision-msgs`, `python3-opencv` and the
   official SDK, which has no apt package: `pip install --user --break-system-packages google-genai`
+* For the test UI: `pip install --user --break-system-packages nicegui httpx`
 
 ## Build
 
@@ -430,6 +432,34 @@ Parameters: `model` (`er`, `fast` or a model name), `default_camera`, `cameras` 
 `max_image_size` (1024 px), `jpeg_quality` (85), `max_items` (10), `temperature` (0.5),
 `thinking_budget` (-1: the model's default; 0 is fastest), `dispatch` (true).
 
+### Fleet test UI (NiceGUI)
+
+`ui/fleet_test_ui.py` is a browser UI for the running sim: NiceGUI and a ROS 2 node in one
+process. Start the sim (with `llm:=true` and `vlm:=true` to use the AI tabs), then, in a sourced
+terminal:
+
+```bash
+python3 ui/fleet_test_ui.py          # open http://127.0.0.1:8080  (--port, --host 0.0.0.0, --fps, --show)
+```
+
+| Tab | What it does |
+|---|---|
+| Fleet | live tiles from every robot camera; robot table (state, task, position, heading); task table (`/fleet/tasks`); a drive pad (turn, forward/back, climb/descend for drones, for a set time at a fraction of the robot's speed limit) |
+| Commands | drive with words (`/llm_prompt`, the DeepSeek commander) and ask the cameras (`/vlm/query`: detect, point, spatial, orchestrate, per camera and model); the answers and the VLM's annotated frame |
+| Prompt lab | DeepSeek and Gemini called directly over REST (`httpx.AsyncClient`), bypassing the ROS nodes, to iterate on system prompts: edit the system prompt (or load the commander's, with the current fleet), send the current camera frame (base64 JPEG) to Gemini and see the boxes and points drawn on it. A DeepSeek plan reaches the robots only through **Run on robots** |
+
+**E-STOP** (always in the header) sends zero velocity to every robot and `all stop` to the DeepSeek
+commander. The header shows how many robots are reporting and whether the API keys were found (from
+the environment or `.env`; the keys are never shown).
+
+* It runs with `ui.run(reload=False)`: NiceGUI's auto-reloader would start a second process, which
+  would call `rclpy.init()` again and create duplicate ROS nodes.
+* Camera frames are converted to JPEG at most `--fps` times a second per camera (default 6) and
+  scaled to 480 px wide, so the UI doesn't take CPU from Gazebo; the Prompt lab sends Gemini the
+  full-size frame.
+* The drive pad and the robots' mission tasks both publish `cmd_vel`: a robot busy with a task will
+  fight the pad. Use it on idle robots (`mission:=none`), or press E-STOP.
+
 ## Demo mission
 
 [`mission_demo.yaml`](src/robomining_bringup/config/mission_demo.yaml), from brief Phase 3
@@ -488,7 +518,7 @@ shortest route. Dependencies, priorities and one retry are handled automatically
 ## Tests
 
 ```bash
-python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/machines/mining_machines/test src/unitree/test src/unitree/unitree_locomotion/test src/robomining_vlm/test
+python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/machines/mining_machines/test src/unitree/test src/unitree/unitree_locomotion/test src/robomining_vlm/test ui/test
 ```
 
 ## Design notes
