@@ -59,8 +59,9 @@ def machine_actions(robot: dict, world_name: str, lidar, muckpile=None, spawners
     params = {"use_sim_time": True}
     if rtype == "excavator":
         params.update(world_name=world_name, muckpile=[float(v) for v in (muckpile or (0.0, 0.0))])
+    # on the 100 Hz copy of the sim clock (see mine_sim.launch.py SLOW_CLOCK)
     driver = Node(package="mining_machines", executable=rtype, namespace=name, output="screen",
-                  parameters=[params])
+                  remappings=[("/clock", "/clock_slow")], parameters=[params])
     return [
         LogInfo(msg=f"[robomining] {name}: {rtype} (ros2_control)"),
         rsp, spawn,

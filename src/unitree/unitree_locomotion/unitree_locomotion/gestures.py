@@ -5,8 +5,8 @@ over the arm joints for a while: the targets come from keyframes, while the legs
 stay on the policy. ``Gesture.at(t)`` gives the arm targets and how strongly they apply.
 
 Keyframes are (fraction of the gesture's duration, pose name); poses are joint -> angle.
-A gesture can end in a held pose (``hold``): the collect gesture ends holding the sample in
-front of the chest, and the robot carries it like that until the place gesture.
+A gesture can end in a held pose (``hold``); the sampling gestures don't (see GESTURES): the
+G1 walks back with its arms free for balance.
 
 Joint signs (G1 URDF): shoulder pitch < 0 swings the arm forward; elbow > 0 lowers the
 forearm (0 = forearm level); shoulder yaw < 0 turns the left forearm inwards (> 0 for the
@@ -59,12 +59,16 @@ class GestureDef:
 
 GESTURES = {
     # crouching is the policy's job, so the hands only get as low as the arms reach
+    # Both hand the arms back to the policy at the end. The collect gesture used to end holding
+    # the sample in front of the chest (hold="carry") until the place gesture, but the policy
+    # balances with its arms: carrying like that the G1 fell turning on the spot in the mine.
     "collect_sample": GestureDef(
         keys=((0.0, "rest"), (0.2, "reach"), (0.4, "scoop"), (0.55, "reach"), (0.7, "scoop"),
-              (1.0, "carry")),
-        hold="carry"),
+              (0.85, "carry"), (1.0, "rest")),
+        hold=None),
     "place_sample": GestureDef(
-        keys=((0.0, "carry"), (0.35, "offer"), (0.6, "tip"), (0.75, "offer"), (1.0, "rest")),
+        keys=((0.0, "rest"), (0.25, "carry"), (0.5, "offer"), (0.7, "tip"), (0.85, "offer"),
+              (1.0, "rest")),
         hold=None),
 }
 

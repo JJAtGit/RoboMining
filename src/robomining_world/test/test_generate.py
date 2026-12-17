@@ -251,6 +251,22 @@ def test_dig_area_for_the_excavator_and_hauler(tmp_path):
     assert '<model name="muckpile">' in world
 
 
+def test_ore_samples_clear_of_other_sampling_paths(tmp_path):
+    """A loose sample rock where a robot stands or walks for another sample trips it."""
+    from robomining_world.site import SiteLayout, _seg_dist
+    site = yaml.safe_load(open(generate(PARAMS, FLEET, str(tmp_path))["site_map"]))
+    nodes = site["nodes"]
+    rocks = [s["xyz"][:2] for s in site["ore_samples"]]
+    ends = [nodes[n]["xyz"][:2] for n in ("ramp_exit", "handoff_point")]
+    for i, rock in enumerate(rocks, 1):
+        for k in range(1, len(rocks) + 1):
+            if k == i:
+                continue
+            stand = nodes[f"sample_site_{k}"]["xyz"][:2]
+            for end in ends:
+                assert _seg_dist(rock, stand, end) >= SiteLayout.SAMPLE_CLEAR - 0.01
+
+
 def pytest_approx(v, rel=1e-6):
     import pytest
     return pytest.approx(v, rel=rel)

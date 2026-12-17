@@ -115,7 +115,11 @@ def robot_actions(robot: dict, world_name: str, gait: str, sensors_xml: str = ""
         spawners.append(spawner)
     walker = Node(package="unitree_locomotion", namespace=name, output="screen",
                   executable="policy" if gait == "policy" else "walker",
-                  parameters=[{"robot": rtype, "use_sim_time": True, "gantry": gait == "policy"}])
+                  # on the gantry until the launch releases every walker together (see
+                  # mine_sim.launch.py): a robot standing alone could fall when another robot's
+                  # controllers are switched on and the sim stalls
+                  parameters=[{"robot": rtype, "use_sim_time": True, "gantry": gait == "policy",
+                               "wait_for_release": gait == "policy"}])
     gantry = gantry_actions(world_name, name, root_link(urdf), f"/{name}/gantry/detach",
                             x, y, z, yaw) if gait == "policy" else []
     return notes + [

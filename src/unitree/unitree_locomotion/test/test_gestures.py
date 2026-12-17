@@ -31,7 +31,7 @@ def test_poses_cover_both_arms_and_stay_in_joint_limits():
             assert lo < v < hi, (name, j, v)
 
 
-def test_collect_reaches_then_holds_carry():
+def test_collect_reaches_then_hands_back():
     g = parse("collect_sample:6", 10.0, None)
     assert g.name == "collect_sample" and g.duration == 6.0
     pose, w = g.at(10.0)
@@ -39,16 +39,18 @@ def test_collect_reaches_then_holds_carry():
     pose, w = g.at(10.0 + 0.2 * 6)
     assert w == 1.0
     assert pose["left_shoulder_pitch_joint"] == pytest.approx(POSES["reach"]["left_shoulder_pitch_joint"])
-    pose, w = g.at(100.0)
-    assert pose == POSES["carry"] and w == 1.0 and not g.finished(100.0)
+    # the policy balances with its arms: they go back to it, nothing is carried in front
+    assert g.at(16.0 + BLEND / 2)[1] == pytest.approx(0.5)
+    assert g.finished(16.0 + BLEND)
 
 
-def test_place_starts_from_carry_and_hands_back():
+def test_place_lifts_through_carry_and_hands_back():
     collect = parse("collect_sample:6", 0.0, None)
     place = parse("place_sample:3", 20.0, collect)
-    assert place.held_from == "carry"
-    pose, w = place.at(20.0)
-    assert w == 1.0 and pose == pytest.approx(POSES["carry"])  # no jump out of the held pose
+    assert place.held_from is None  # the collect gesture holds nothing
+    assert place.at(20.0)[1] == 0.0  # fades in from the policy
+    pose, w = place.at(20.0 + 0.25 * 3)
+    assert w == 1.0 and pose == pytest.approx(POSES["carry"])
     assert place.at(23.0 + BLEND / 2)[1] == pytest.approx(0.5)
     assert place.finished(23.0 + BLEND)
 

@@ -40,6 +40,10 @@ from legged import has_policy, robot_actions  # noqa: E402
 from machines import machine_actions  # noqa: E402
 
 
+# Fleet nodes (agents, allocator, machine drivers, DeepSeek / Gemini) run on a 100 Hz copy of
+# the sim clock (robomining_fleet clock_throttle); the walking policies keep the full /clock.
+SLOW_CLOCK = [("/clock", "/clock_slow")]
+
 def _after(spawners: list, then: list, delay: float, note: str) -> list:
     """Run ``then`` once every process in ``spawners`` (controller spawners) has exited,
     after ``delay`` s; at once if there are none.
@@ -94,6 +98,10 @@ def _setup(context, *args, **kwargs):
             EmitEvent(event=Shutdown(reason="Gazebo server exited"))])),
         Node(package="ros_gz_bridge", executable="parameter_bridge", name="gz_bridge", output="screen",
              parameters=[{"config_file": res["bridge"], "use_sim_time": True}]),
+        # the fleet nodes' clock (SLOW_CLOCK): /clock comes every physics step, and taking all
+        # of it costs each Python node a quarter to a whole CPU core
+        Node(package="robomining_fleet", executable="clock_throttle", name="clock_throttle", output="log",
+             parameters=[{"rate": 100.0}]),
     ]
     # Each ros2_control robot's controller spawner, see _after. Switching controllers on
     # stalls the sim for a moment, which a walking robot coming off its gantry (or walking)
@@ -112,7 +120,7 @@ def _setup(context, *args, **kwargs):
     spawners += machine_spawners
     agents = [
         Node(package="robomining_fleet", executable="robot_agent", namespace=r["name"],
-             name="robot_agent", output="screen",
+             name="robot_agent", output="screen", remappings=SLOW_CLOCK,
              parameters=[{"use_sim_time": True, "robot_id": r["name"], "robot_type": r["type"],
                           "kind": r["kind"], "capabilities": r["capabilities"],
                           "max_linear_speed": float(r["max_linear_speed"]),
@@ -122,21 +130,48 @@ def _setup(context, *args, **kwargs):
     ]
     allocator = Node(package="robomining_fleet", executable="task_allocator", name="task_allocator",
                      output="screen", condition=IfCondition(LaunchConfiguration("run_mission")),
+                     remappings=SLOW_CLOCK,
                      parameters=[{"use_sim_time": True, "site_map": res["site_map"],
                                   "fleet": res["fleet"], "mission": lc("mission")}])
     # natural-language driving through DeepSeek (llm:=true; needs DEEPSEEK_API_KEY)
     llm = Node(package="robomining_fleet", executable="llm_commander", name="llm_commander", output="screen",
-               condition=IfCondition(LaunchConfiguration("llm")),
+               condition=IfCondition(LaunchConfiguration("llm")), remappings=SLOW_CLOCK,
                parameters=[{"use_sim_time": True, "fleet": json.dumps([
                    {k: r[k] for k in ("name", "type", "kind", "max_linear_speed", "max_angular_speed")}
                    for r in robots])}])
     # camera understanding and task orchestration through Gemini (vlm:=true; needs a Gemini key)
     vlm = Node(package="robomining_vlm", executable="vlm", name="vlm", output="screen",
-               condition=IfCondition(LaunchConfiguration("vlm")),
+               condition=IfCondition(LaunchConfiguration("vlm")), remappings=SLOW_CLOCK,
                parameters=[{"use_sim_time": True, "site_map": res["site_map"], "fleet": res["fleet"],
                             "legged": lc("legged") == "true", "model": lc("vlm_model")}])
-    actions += _after(spawners, agents + [allocator, llm, vlm], READY_DELAY,
-                      f"all robots up; mission starts in {READY_DELAY:.0f} s")
+    # Start-up order, once every robot's controllers are on (switching controllers on stalls
+    # the sim, and a robot already standing on its own feet can fall in the stall: the G1 did
+    # while the A2's and Go2's came up):
+    #   1. the robot agents and the DeepSeek / Gemini nodes (a burst of process start-ups,
+    #      which also starves the walking policies of CPU for a moment),
+    #   2. READY_DELAY later, every walking robot is released from its gantry together
+    #      (policy wait_for_release),
+    #   3. READY_DELAY after the release has gone out (the publisher exits once it has sent
+    #      it; its own start-up takes a few seconds), the allocator: the mission starts. A
+    #      biped just let go needs those quiet seconds to settle (the G1 fell when the
+    #      allocator's start-up landed 2 s after its release).
+    actions += _after(spawners, agents + [llm, vlm], 0.0, "all controllers up; starting the fleet nodes")
+    n_walkers = sum(1 for r in robots if r.get("legged")) if lc("gait") == "policy" else 0
+    walking_robots = n_walkers > 0
+    if walking_robots:
+        release = ExecuteProcess(
+            # waits until every walker has subscribed (otherwise a walker not yet discovered
+            # misses it and hangs until release_timeout), then stays up a few seconds
+            cmd=["ros2", "topic", "pub", "--wait-matching-subscriptions", str(n_walkers),
+                 "--times", "6", "--rate", "2", "--qos-reliability", "reliable",
+                 "--qos-durability", "transient_local", "/walkers/release", "std_msgs/msg/Empty", "{}"],
+            output="log", name="release_walkers")
+        actions += _after(spawners, [release], READY_DELAY,
+                          f"walking robots released from their gantries in {READY_DELAY:.0f} s")
+        actions += _after([release], [allocator], READY_DELAY,
+                          f"walking robots released; mission starts in {READY_DELAY:.0f} s")
+    else:
+        actions += _after(spawners, [allocator], READY_DELAY, f"all robots up; mission starts in {READY_DELAY:.0f} s")
     if lc("gui") == "true":
         # Separate GUI process: closing or crashing it leaves the simulation running.
         gui = ExecuteProcess(cmd=["gz", "sim", "-g"], output="screen", name="gz_gui", env=env)
@@ -145,7 +180,9 @@ def _setup(context, *args, **kwargs):
                 "Reopen it with: gz sim -g")]))]
     if lc("camera_view") == "true":
         # one viewer per gimballed camera (the M350's): see what the drone is looking at
+        # env: without the snap variables (a VS Code snap terminal made it exit with code 127)
         actions += [Node(package="rqt_image_view", executable="rqt_image_view", name=f"{r['name']}_camera_view",
+                         env=env,
                          arguments=[f"/{r['name']}/camera/image"], output="log")
                     for r in robots
                     if any(k == "camera" for _, k, _ in ROBOT_TYPES[r["type"]].gimbal)]

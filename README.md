@@ -270,14 +270,24 @@ would need a state estimator.
 **In the mine** (`legged:=true`, the default), the full mission runs to *MISSION COMPLETE,
 17/17 tasks* in about 545 s of sim time, with the G1, A2 and Go2 walking alongside the drone, the
 wheeled UGV, the excavator and the haul truck. The G1 walks down the ramp for the ore sample,
-scooping and carrying it with its arms, and back up to park. The drone follows it 1 m behind and
+scooping it with its arms (they go back to balancing for the walk: carrying it in front of its
+chest, the G1 fell turning on the spot), and back up to park. The drone follows it 1 m behind and
 1 m above and ends the follow when it parks. Worst tilts: G1 20°, A2 13°, Go2 8°.
 
 **Start-up order.** Switching a robot's controllers on runs inside Gazebo's update loop and
-stalls the sim for a moment. A walking robot just let off its gantry, or already walking, can fall
-over in that stall (the G1 and Go2 did, with the excavator and hauler starting alongside them). So
-the launch brings the machines up first, then the walking robots, and starts the agents and the
-allocator only when every robot's controllers are running, plus 5 s.
+stalls the sim for a moment. A walking robot standing on its own feet can fall over in that stall
+(the G1 did, released while the A2's and Go2's controllers came up). So the launch brings the
+machines up first, then the walking robots, which settle on their gantries and wait. Once every
+robot's controllers are running it starts the robot agents and the DeepSeek / Gemini nodes, 5 s
+later releases all the walking robots together (the policy's `wait_for_release`, signalled on
+`/walkers/release` once every walker has subscribed), and starts the mission 5 s after that.
+
+**Sim clock.** Gazebo publishes `/clock` every physics step (500 Hz). Each Python node on sim
+time spends a quarter to a whole CPU core just receiving it, and that load starved the walking
+policies. The fleet nodes (agents, allocator, machine drivers, DeepSeek / Gemini) therefore run on
+`/clock_slow`, a 100 Hz copy from `robomining_fleet clock_throttle`; the walking policies keep the
+full-rate `/clock`. Heavy programs started alongside the sim (a build, a second sim) can still
+make the G1 stumble.
 
 Wall-clock time is longer than sim time: on the test laptop that run took about 20 minutes. The sim
 runs at real time except while the G1 walks the sloped ramp, where the physics engine's foot/terrain

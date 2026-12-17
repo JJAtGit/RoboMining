@@ -56,6 +56,14 @@ class Rect:
         return False
 
 
+def _seg_dist(p, a, b) -> float:
+    """Distance from point p to the segment a-b (2D)."""
+    p, a, b = (np.asarray(v, dtype=float) for v in (p, a, b))
+    ab = b - a
+    t = 0.0 if not ab.any() else float(np.clip(np.dot(p - a, ab) / np.dot(ab, ab), 0.0, 1.0))
+    return float(np.linalg.norm(p - (a + t * ab)))
+
+
 @dataclass
 class SiteLayout:
     pit: PitParams
@@ -93,6 +101,7 @@ class SiteLayout:
     TRUCK_RUN_IN = 10.0    # straight run into the load point, so the truck arrives lined up
     TRUCK_RUN_OUT = 8.0    # and straight on out, before it turns for the ramp
     DIG_CLEAR = 7.0        # ore samples stay this far from the dig area
+    SAMPLE_CLEAR = 1.5     # m from an ore sample to another sample's stand point and legs
 
     def _dig_area(self, floor_z):
         """Nodes for the excavator and the hauler it loads, clear of the ramp toe, the haul
@@ -209,10 +218,20 @@ class SiteLayout:
                 continue
             if min(np.linalg.norm(xy - p) for p in self._dig_pts) < self.DIG_CLEAR:
                 continue  # keep the excavator's swing and the hauler's run-in clear
-            i = len(self.samples) + 1
-            self.samples.append((float(xy[0]), float(xy[1]), floor_z))
             # robots stop 1.5 m short of the rock, on the side facing the centre
             stand = xy * (1 - 1.5 / np.linalg.norm(xy))
+            # the samples are loose 18 cm rocks: one lying where a robot stands or walks for
+            # another sample trips it (the G1, carrying a sample, stepped on one and fell).
+            # Keep every rock off the other samples' stand points and off the legs a sampling
+            # robot walks: ramp_exit -> stand point -> handoff_point.
+            stands = [self.nodes[f"sample_site_{k}"][:2] for k in range(1, len(self.samples) + 1)]
+            ends = [np.array(self.nodes[n][:2]) for n in ("ramp_exit", "handoff_point")]
+            rocks = [np.array(q[:2]) for q in self.samples]
+            if (any(_seg_dist(r, stand, e) < self.SAMPLE_CLEAR for r in rocks for e in ends)
+                    or any(_seg_dist(xy, np.array(q), e) < self.SAMPLE_CLEAR for q in stands for e in ends)):
+                continue
+            i = len(self.samples) + 1
+            self.samples.append((float(xy[0]), float(xy[1]), floor_z))
             self._add(f"sample_site_{i}", (*stand, floor_z), "floor")
 
         # --- ramp waypoints (dense, so straight chords stay near the centreline)
