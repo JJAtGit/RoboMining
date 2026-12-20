@@ -122,6 +122,13 @@ Launch arguments: `gui`, `run_mission`, `mine_params`, `fleet`, `mission`, `worl
 `out_dir`, `legged` (walking Unitree models, default `true`) and `gait` (`policy` or `model`).
 Generated files go to `~/.cache/robomining/open_pit` by default.
 
+**One sim at a time.** Stop the sim with Ctrl-C in its terminal. Closing the terminal tab
+instead can leave its Gazebo server running. The next launch's robots then spawn into both
+worlds and the walking robots fall over. So the launch refuses to start, and names the process,
+while another Gazebo server shares its `GZ_PARTITION` or `ROS_DOMAIN_ID`. Stop that process
+(`kill <pid>`), or run a second sim on its own partition and domain. `allow_other_sims:=true`
+skips the check.
+
 Generate the world without launching:
 
 ```bash
@@ -528,7 +535,7 @@ shortest route. Dependencies, priorities and one retry are handled automatically
 ## Tests
 
 ```bash
-python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/machines/mining_machines/test src/unitree/test src/unitree/unitree_locomotion/test src/robomining_vlm/test ui/test
+python3 -m pytest src/robomining_world/test src/robomining_fleet/test src/machines/mining_machines/test src/unitree/test src/unitree/unitree_locomotion/test src/robomining_vlm/test src/robomining_bringup/test ui/test
 ```
 
 ## Design notes

@@ -35,7 +35,7 @@ from robomining_world.generate import generate
 from robomining_world.robots import MACHINE_LIDAR, ROBOT_TYPES
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from gz_env import clean_gz_env  # noqa: E402
+from gz_env import clean_gz_env, other_gz_servers  # noqa: E402
 from legged import has_policy, robot_actions  # noqa: E402
 from machines import machine_actions  # noqa: E402
 
@@ -73,6 +73,16 @@ READY_DELAY = 5.0
 
 def _setup(context, *args, **kwargs):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
+    # Another Gazebo server on the same partition or ROS domain (often one left behind by a
+    # launch closed without Ctrl-C) mixes up the two worlds: the walking robots fall over.
+    clash = other_gz_servers()
+    if clash and lc("allow_other_sims") != "true":
+        pids = " ".join(str(p) for p, _ in clash)
+        return [LogInfo(msg="[robomining] ERROR: another Gazebo server is already running:\n" + "".join(
+                    f"    pid {p}: same {why}\n" for p, why in clash)
+                    + f"  Stop it (Ctrl-C in its terminal, or: kill {pids}) and launch again, or run it on "
+                    "another GZ_PARTITION and ROS_DOMAIN_ID (allow_other_sims:=true skips this check)."),
+                EmitEvent(event=Shutdown(reason="another Gazebo server is running"))]
     out_dir = os.path.expanduser(lc("out_dir"))
     legged = lc("legged").lower() == "true"
     with open(lc("fleet")) as f:
@@ -194,6 +204,9 @@ def generate_launch_description():
     world = get_package_share_directory("robomining_world")
     return LaunchDescription([
         DeclareLaunchArgument("gui", default_value="true", description="start the Gazebo GUI"),
+        DeclareLaunchArgument("allow_other_sims", default_value="false",
+                              description="start even if another Gazebo server shares this GZ_PARTITION "
+                                          "or ROS_DOMAIN_ID (its world and this one would mix)"),
         DeclareLaunchArgument("run_mission", default_value="true", description="start the task allocator"),
         DeclareLaunchArgument("vlm", default_value="false",
                               description="start the Gemini VLM node (/vlm/query: detect, point, spatial, "
